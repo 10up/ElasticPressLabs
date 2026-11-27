@@ -1362,6 +1362,48 @@ class TestUser extends BaseTestCase {
 	}
 
 	/**
+	 * Test URL search columns do not match users sharing only the URL scheme.
+	 */
+	public function testUserQueryUserUrl() {
+		$matching_user_id = $this->ep_factory->user->create(
+			[
+				'user_url' => 'https://elasticpress.io',
+			]
+		);
+
+		$this->ep_factory->user->create( [ 'user_url' => 'https://example.com' ] );
+		$this->ep_factory->user->create( [ 'user_url' => 'https://example.com' ] );
+
+		$display_name_user_id = $this->ep_factory->user->create(
+			[
+				'user_url'     => '',
+				'display_name' => 'https://elasticpress.io',
+			]
+		);
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$args = [
+			'ep_integrate'   => true,
+			'search'         => 'https://elasticpress.io',
+			'search_columns' => [ 'user_url' ],
+		];
+
+		$user_query = new \WP_User_Query( $args );
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( 1, $user_query->total_users );
+		$this->assertSame( [ $matching_user_id ], wp_list_pluck( $user_query->results, 'ID' ) );
+
+		$args['search_columns'][] = 'display_name';
+		$user_query               = new \WP_User_Query( $args );
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( 2, $user_query->total_users );
+		$this->assertEqualSets( [ $matching_user_id, $display_name_user_id ], wp_list_pluck( $user_query->results, 'ID' ) );
+	}
+
+	/**
 	 * Test user query search by user nicename.
 	 */
 	public function testUserQueryUserNiceName() {

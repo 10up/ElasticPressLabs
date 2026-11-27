@@ -392,6 +392,13 @@ class User extends Indexable {
 
 			$search_fields = ( ! empty( $query_vars['search_columns'] ) ) ? $query_vars['search_columns'] : [];
 
+			// Search the complete URL so shared scheme tokens do not match unrelated websites.
+			foreach ( $search_fields as $key => $field ) {
+				if ( 'user_url' === $field ) {
+					$search_fields[ $key ] = 'user_url.raw';
+				}
+			}
+
 			if ( ! empty( $query_vars['search_fields'] ) ) {
 				$search_fields = array_merge( $search_fields, $query_vars['search_fields'] );
 			}
