@@ -43,11 +43,6 @@ class Upgrades {
 	const VERSION_OPTION = 'ep_labs_version';
 
 	/**
-	 * Whether a Maps key existed when the Places integration was introduced.
-	 */
-	const GEO_LOCATION_LEGACY_OPTION = 'ep_labs_geo_location_legacy_available';
-
-	/**
 	 * Option that stores the last Labs version whose early routines all ran.
 	 */
 	const EARLY_VERSION_OPTION = 'ep_labs_early_version';
@@ -113,8 +108,9 @@ class Upgrades {
 		$routines = [
 			'2.6.0' => [
 				'geo_location_integration'  => [
-					'label'    => __( 'Preserve the legacy Geo Location integration for existing keys', 'elasticpress-labs' ),
+					'label'    => __( 'Keep Places API (Legacy) for Geo Location sites with a Google Maps API key', 'elasticpress-labs' ),
 					'callback' => [ $this, 'upgrade_geo_location_integration' ],
+					'early'    => true,
 				],
 				'vector_embeddings_mapping' => [
 					'label'    => __( 'Add missing Vector Embeddings fields to the post index mapping', 'elasticpress-labs' ),
@@ -555,48 +551,62 @@ class Upgrades {
 	}
 
 	/**
-	 * Preserve the legacy integration for sites with an existing Maps key.
+	 * Early routine: keep Places API (Legacy) for the address search of sites that already have
+	 * a Google Maps API key, active feature or not, as the key may not allow Places API (New).
+	 * Sites without a key get nothing, and use Places API (New).
 	 *
+	 * Only on the update to 2.6.0 (or a new install): run again later (with `--force` or
+	 * `--routine`), it would also move sites that added their key after the update.
+	 *
+	 * @since 2.6.0
 	 * @param bool $dry_run Whether this is a dry run.
 	 * @return array
 	 */
 	public function upgrade_geo_location_integration( bool $dry_run ): array {
-		$already_migrated = null !== Utils\get_option( self::GEO_LOCATION_LEGACY_OPTION, null );
+		$early_version = $this->get_stored_version( true );
 
-		if ( $already_migrated ) {
+		if ( $early_version && version_compare( $early_version, '2.6.0', '>=' ) ) {
 			return [
 				'status'  => self::SKIPPED,
-				'message' => __( 'Geo Location integration has already been selected.', 'elasticpress-labs' ),
+				'message' => __( 'Only runs on the update to 2.6.0.', 'elasticpress-labs' ),
 			];
 		}
 
-		$settings = Utils\get_option( 'ep_feature_settings', [] );
-		$has_key  = ! empty( $settings['geo_location']['google_maps_api_key'] );
+		$feature = Features::factory()->get_registered_feature( 'geo_location' );
+
+		if ( ! $feature instanceof Feature\GeoLocation ) {
+			return [
+				'status'  => self::SKIPPED,
+				'message' => __( 'Geo Location is not registered.', 'elasticpress-labs' ),
+			];
+		}
+
+		if ( empty( $feature->get_setting( 'google_maps_api_key' ) ) ) {
+			return [
+				'status'  => self::SKIPPED,
+				'message' => __( 'No Google Maps API key: Geo Location uses Places API (New).', 'elasticpress-labs' ),
+			];
+		}
+
+		if ( $feature->has_places_api_setting() ) {
+			return [
+				'status'  => self::SKIPPED,
+				'message' => __( 'The Geo Location Places API is already selected.', 'elasticpress-labs' ),
+			];
+		}
 
 		if ( $dry_run ) {
 			return [
 				'status'  => self::PENDING,
-				'message' => __( 'Record whether Geo Location can use the legacy integration.', 'elasticpress-labs' ),
+				'message' => __( 'Would keep Places API (Legacy) for the Geo Location address search.', 'elasticpress-labs' ),
 			];
 		}
 
-		if ( $has_key ) {
-			$settings['geo_location']['use_legacy_google_maps'] = '1';
-			Utils\update_option( 'ep_feature_settings', $settings );
-
-			$draft = Utils\get_option( 'ep_feature_settings_draft', [] );
-
-			if ( isset( $draft['geo_location'] ) ) {
-				$draft['geo_location']['use_legacy_google_maps'] = '1';
-				Utils\update_option( 'ep_feature_settings_draft', $draft );
-			}
-		}
-
-		Utils\update_option( self::GEO_LOCATION_LEGACY_OPTION, $has_key );
+		$feature->set_places_api( Feature\GeoLocation::PLACES_API_LEGACY );
 
 		return [
 			'status'  => self::APPLIED,
-			'message' => __( 'Geo Location integration selected.', 'elasticpress-labs' ),
+			'message' => __( 'Kept Places API (Legacy) for the Geo Location address search.', 'elasticpress-labs' ),
 		];
 	}
 
