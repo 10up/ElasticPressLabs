@@ -392,13 +392,6 @@ class User extends Indexable {
 
 			$search_fields = ( ! empty( $query_vars['search_columns'] ) ) ? $query_vars['search_columns'] : [];
 
-			// Search the complete URL so shared scheme tokens do not match unrelated websites.
-			foreach ( $search_fields as $key => $field ) {
-				if ( 'user_url' === $field ) {
-					$search_fields[ $key ] = 'user_url.raw';
-				}
-			}
-
 			if ( ! empty( $query_vars['search_fields'] ) ) {
 				$search_fields = array_merge( $search_fields, $query_vars['search_fields'] );
 			}
@@ -473,6 +466,14 @@ class User extends Indexable {
 
 			$search_algorithm        = $this->get_search_algorithm( $query_vars['search'], $prepared_search_fields, $query_vars );
 			$formatted_args['query'] = $search_algorithm->get_query( 'user', $query_vars['search'], $prepared_search_fields, $query_vars );
+
+			$has_url_column = in_array( 'user_url', $query_vars['search_columns'] ?? [], true );
+			$has_url_field  = in_array( 'user_url', $prepared_search_fields, true );
+			$is_default     = 'default' === $search_algorithm->get_slug();
+
+			if ( $has_url_column && $has_url_field && $is_default ) {
+				$formatted_args['query'] = $this->require_url_search_terms( $formatted_args['query'], $query_vars['search'], $prepared_search_fields );
+			}
 		} else {
 			$formatted_args['query']['match_all'] = [
 				'boost' => 1,
@@ -521,6 +522,53 @@ class User extends Indexable {
 		 * @return  {array} New query
 		 */
 		return apply_filters( 'ep_user_formatted_args', $formatted_args, $query_vars, $query );
+	}
+
+	/**
+	 * Require all URL terms in the default algorithm's optional-term match.
+	 *
+	 * Keep text analysis for domain and case-insensitive searches, while preventing
+	 * a shared scheme from matching an unrelated URL. Other fields retain their
+	 * original matching behavior. Clauses with an explicit operator or a different
+	 * field/query shape are left alone.
+	 *
+	 * @param array  $query         Search query.
+	 * @param string $search        Search text.
+	 * @param array  $search_fields Prepared search fields.
+	 * @return array
+	 */
+	protected function require_url_search_terms( array $query, string $search, array $search_fields ): array {
+		foreach ( $query['bool']['should'] ?? [] as $key => $clause ) {
+			$match             = $clause['multi_match'] ?? [];
+			$has_search_fields = ( $match['fields'] ?? [] ) === $search_fields;
+			$has_search_text   = ( $match['query'] ?? '' ) === $search;
+			$is_optional_match = isset( $match['fuzziness'] ) && ! isset( $match['operator'] ) && ! isset( $match['type'] );
+
+			if ( ! $has_search_fields || ! $has_search_text || ! $is_optional_match ) {
+				continue;
+			}
+
+			$url_match             = $match;
+			$url_match['fields']   = [ 'user_url' ];
+			$url_match['operator'] = 'and';
+			$other_fields          = array_values( array_diff( $search_fields, [ 'user_url' ] ) );
+
+			$query['bool']['should'][ $key ] = [ 'multi_match' => $url_match ];
+
+			if ( $other_fields ) {
+				$match['fields']                 = $other_fields;
+				$query['bool']['should'][ $key ] = [
+					'dis_max' => [
+						'queries' => [
+							[ 'multi_match' => $match ],
+							[ 'multi_match' => $url_match ],
+						],
+					],
+				];
+			}
+		}
+
+		return $query;
 	}
 
 	/**
