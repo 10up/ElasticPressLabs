@@ -47,14 +47,25 @@ test.describe('Geo Location Feature', { tag: '@geo-location' }, () => {
 	});
 
 	/**
-	 * Google Maps API keys. The `_NEW`, `_LEGACY`, and `_BOTH` keys only exist locally, in
-	 * tests/e2e/.env; on CI, only GOOGLE_MAPS_API_KEY exists, used as the Places API (New) key.
-	 * Tests that need a key that is not available are skipped.
+	 * A Google Maps API key from the environment, or undefined if it is missing or does not
+	 * look like one (a placeholder like `0` would make the tests fail instead of skip).
+	 *
+	 * @param {string} name Environment variable.
+	 * @returns {string|undefined} Key.
+	 */
+	const googleKey = (name: string) =>
+		/^AIza[\w-]{35}$/.test(process.env[name] || '') ? process.env[name] : undefined;
+
+	/**
+	 * Google Maps API keys. Locally, tests/e2e/.env can have one key per case: `_NEW` (only
+	 * Places API (New)), `_LEGACY` (only Places API (Legacy)), and `_BOTH`. On CI, only
+	 * GOOGLE_MAPS_API_KEY exists, and it must allow both APIs. Tests that need a key that is
+	 * not available are skipped.
 	 */
 	const keys = {
-		new: process.env.GOOGLE_MAPS_API_KEY_NEW || process.env.GOOGLE_MAPS_API_KEY,
-		legacy: process.env.GOOGLE_MAPS_API_KEY_LEGACY,
-		both: process.env.GOOGLE_MAPS_API_KEY_BOTH,
+		new: googleKey('GOOGLE_MAPS_API_KEY_NEW') || googleKey('GOOGLE_MAPS_API_KEY'),
+		legacy: googleKey('GOOGLE_MAPS_API_KEY_LEGACY'),
+		both: googleKey('GOOGLE_MAPS_API_KEY_BOTH') || googleKey('GOOGLE_MAPS_API_KEY'),
 	};
 
 	/**
