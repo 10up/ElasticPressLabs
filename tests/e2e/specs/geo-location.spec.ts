@@ -46,125 +46,280 @@ test.describe('Geo Location Feature', { tag: '@geo-location' }, () => {
 		expect(result.toString()).toContain('geo_location');
 	});
 
-	for (const installation of ['new', 'existing without a key']) {
-		test(`Hides the legacy integration (${installation} installation)`, async ({
-			loggedInPage,
-		}) => {
-			await maybeEnableFeature('geo_location');
-			await wpCliEval(`
-				$settings = \\ElasticPress\\Utils\\get_option( 'ep_feature_settings', [] );
-				$settings['geo_location']['google_maps_api_key'] = '';
-				unset( $settings['geo_location']['use_legacy_google_maps'] );
-				\\ElasticPress\\Utils\\update_option( 'ep_feature_settings', $settings );
-				\\ElasticPress\\Utils\\delete_option( \\ElasticPressLabs\\Upgrades::GEO_LOCATION_LEGACY_OPTION );
-				call_user_func( ( new \\ElasticPressLabs\\Upgrades() )->get_routines()['2.6.0']['geo_location_integration']['callback'], false );
-			`);
+	/**
+	 * Google Maps API keys. The `_NEW`, `_LEGACY`, and `_BOTH` keys only exist locally, in
+	 * tests/e2e/.env; on CI, only GOOGLE_MAPS_API_KEY exists, used as the Places API (New) key.
+	 * Tests that need a key that is not available are skipped.
+	 */
+	const keys = {
+		new: process.env.GOOGLE_MAPS_API_KEY_NEW || process.env.GOOGLE_MAPS_API_KEY,
+		legacy: process.env.GOOGLE_MAPS_API_KEY_LEGACY,
+		both: process.env.GOOGLE_MAPS_API_KEY_BOTH,
+	};
 
-			// A key added after installation must not make the legacy option available.
-			if (installation === 'new') {
-				await wpCliEval(`
-					\\ElasticPress\\Features::factory()->update_feature(
-						'geo_location', [ 'google_maps_api_key' => 'new-test-key' ]
-					);
-					call_user_func( ( new \\ElasticPressLabs\\Upgrades() )->get_routines()['2.6.0']['geo_location_integration']['callback'], false );
-				`);
+	/**
+	 * A key Google does not know.
+	 */
+	const INVALID_KEY = 'AIzaSyInvalidKeyForElasticPressLabsTests00';
+
+	/**
+	 * Read the Geo Location settings, after running some PHP code.
+	 *
+	 * Reads the last output line, as PHP notices may come before it, and fails the test if
+	 * the PHP code failed: wpCliEval() hides errors.
+	 *
+	 * @param {string} code PHP code to run before the settings are read.
+	 * @returns {Promise<object>} Geo Location settings.
+	 */
+	const getGeoSettings = async (code = '') => {
+		const output = await wpCliEval(`
+			${code}
+			echo "\n" . wp_json_encode( \\ElasticPress\\Utils\\get_option( 'ep_feature_settings' )['geo_location'] );
+		`);
+
+		return JSON.parse(output.toString().trim().split('\n').pop());
+	};
+
+	/**
+	 * Set the Google Maps API key and remove the Places API setting, as on a site before the
+	 * update to 2.6.0, then run the upgrade routine if asked.
+	 *
+	 * @param {string}  key        Google Maps API key.
+	 * @param {boolean} runUpgrade Whether to run the upgrade routine.
+	 * @returns {Promise<object>} Geo Location settings.
+	 */
+	const setUpGeoLocation = (key: string, runUpgrade: boolean) =>
+		getGeoSettings(`
+			foreach ( [ 'ep_feature_settings', 'ep_feature_settings_draft' ] as $option ) {
+				$settings = \\ElasticPress\\Utils\\get_option( $option, [] );
+				$settings['geo_location']['google_maps_api_key'] = '${key}';
+				unset( $settings['geo_location']['google_maps_places_api'] );
+				\\ElasticPress\\Utils\\update_option( $option, $settings );
 			}
+			\\ElasticPress\\Utils\\delete_option( 'ep_hide_ep_labs_geo_location_places_api_legacy_notice' );
+			if ( ${runUpgrade ? 'true' : 'false'} ) {
+				// As on an update from a version before 2.6.0.
+				\\ElasticPress\\Utils\\delete_option( \\ElasticPressLabs\\Upgrades::EARLY_VERSION_OPTION );
+				( new \\ElasticPressLabs\\Upgrades() )->upgrade_geo_location_integration( false );
+			}
+		`);
 
-			await goToAdminPage(loggedInPage, 'admin.php?page=elasticpress');
-			await loggedInPage.getByRole('button', { name: 'Other', exact: true }).click();
-			await loggedInPage.getByRole('button', { name: 'Geo Location', exact: true }).click();
-			await expect(
-				loggedInPage.getByLabel('Use the legacy Google Maps integration', { exact: true }),
-			).toHaveCount(0);
-		});
-	}
+	/**
+	 * Open the Geo Location settings, and wait for its fields: otherwise, a check that a
+	 * field is missing passes before the fields render.
+	 *
+	 * @param {object} page Playwright page.
+	 */
+	const openGeoSettings = async (page) => {
+		await goToAdminPage(page, 'admin.php?page=elasticpress');
+		await page.getByRole('button', { name: 'Other', exact: true }).click();
+		await page.getByRole('button', { name: 'Geo Location', exact: true }).click();
+		await expect(page.getByLabel('Google Maps API Key', { exact: true })).toBeVisible();
+		await expect(
+			page.getByRole('button', { name: 'Test the Google Maps API key', exact: true }),
+		).toBeVisible();
+	};
 
-	test('Preserves the API key when switching integrations and saving', async ({
+	/**
+	 * Save the settings screen.
+	 *
+	 * @param {object} page Playwright page.
+	 */
+	const saveSettings = async (page) => {
+		const saved = page.waitForResponse(
+			(response) =>
+				response.url().includes('/elasticpress/v1/features') &&
+				response.request().method() === 'POST',
+		);
+
+		await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+		await saved;
+	};
+
+	/**
+	 * Test the key in the form, and return the result message.
+	 *
+	 * @param {object} page Playwright page.
+	 * @returns {Promise<string>} Result message.
+	 */
+	const testKey = async (page) => {
+		await page
+			.getByRole('button', { name: 'Test the Google Maps API key', exact: true })
+			.click();
+
+		const result = page.locator('.ep-labs-geo-places-api__result');
+		await expect(result).not.toHaveText(/^(Testing…)?$/, { timeout: 60000 });
+
+		return result.innerText();
+	};
+
+	/**
+	 * The legacy checkbox.
+	 *
+	 * @param {object} page Playwright page.
+	 * @returns {object} Locator.
+	 */
+	const legacyCheckbox = (page) =>
+		page.getByLabel('Use the legacy Google Maps integration', { exact: true });
+
+	test('Sites updated without a key never get the legacy integration', async ({
 		loggedInPage,
 	}) => {
 		await maybeEnableFeature('geo_location');
-		await wpCliEval(`
-			\\ElasticPress\\Features::factory()->update_feature(
-				'geo_location', [ 'google_maps_api_key' => 'shared-test-key' ]
-			);
-			\\ElasticPress\\Utils\\delete_option( \\ElasticPressLabs\\Upgrades::GEO_LOCATION_LEGACY_OPTION );
-			call_user_func( ( new \\ElasticPressLabs\\Upgrades() )->get_routines()['2.6.0']['geo_location_integration']['callback'], false );
-		`);
-		await goToAdminPage(loggedInPage, 'admin.php?page=elasticpress');
-		await loggedInPage.getByRole('button', { name: 'Other', exact: true }).click();
-		await loggedInPage.getByRole('button', { name: 'Geo Location', exact: true }).click();
+		expect(await setUpGeoLocation('', true)).not.toHaveProperty('google_maps_places_api');
 
-		const key = loggedInPage.getByLabel('Google Maps API Key', { exact: true });
-		const legacy = loggedInPage.getByLabel('Use the legacy Google Maps integration', {
-			exact: true,
+		// A key added after the update does not bring the legacy option.
+		await openGeoSettings(loggedInPage);
+		await loggedInPage
+			.getByLabel('Google Maps API Key', { exact: true })
+			.fill('key-added-after-the-update');
+		await saveSettings(loggedInPage);
+
+		const settings = await getGeoSettings();
+		expect(settings.google_maps_api_key).toBe('key-added-after-the-update');
+		expect(settings).not.toHaveProperty('google_maps_places_api');
+
+		await openGeoSettings(loggedInPage);
+		await expect(legacyCheckbox(loggedInPage)).toHaveCount(0);
+	});
+
+	test('Sites updated with a key keep the legacy integration and can switch back and forth', async ({
+		loggedInPage,
+	}) => {
+		await maybeEnableFeature('geo_location');
+		expect(await setUpGeoLocation('shared-test-key', true)).toMatchObject({
+			google_maps_places_api: 'legacy',
 		});
 
-		await expect(legacy).toBeChecked();
+		await openGeoSettings(loggedInPage);
+
+		// The notice asks to move to Places API (New).
+		const notice = loggedInPage.getByText(
+			'ElasticPress Labs: Geo Location still uses Places API (Legacy)',
+		);
+		await expect(notice).toBeVisible();
+		await expect(notice.getByRole('link', { name: 'Geo Location settings' })).toHaveAttribute(
+			'href',
+			/admin\.php\?page=elasticpress#\/geo_location$/,
+		);
+
+		const key = loggedInPage.getByLabel('Google Maps API Key', { exact: true });
+		await expect(legacyCheckbox(loggedInPage)).toBeChecked();
 		await expect(key).toHaveValue('shared-test-key');
 
-		for await (const checked of [true, false]) {
-			await legacy.setChecked(checked);
-			await expect(key).toHaveValue('shared-test-key');
+		for await (const checked of [false, true]) {
+			await legacyCheckbox(loggedInPage).setChecked(checked);
+			await saveSettings(loggedInPage);
 
-			const saved = loggedInPage.waitForResponse(
-				(response) =>
-					response.url().includes('/elasticpress/v1/features') &&
-					response.request().method() === 'POST',
-			);
+			// Without a successful test, unchecking keeps the setting (and the checkbox).
+			expect(await getGeoSettings()).toMatchObject({
+				google_maps_api_key: 'shared-test-key',
+				google_maps_places_api: checked ? 'legacy' : 'new',
+			});
 
-			await loggedInPage.getByRole('button', { name: 'Save changes', exact: true }).click();
-			await saved;
-			await wpCliEval(`
-				call_user_func( ( new \\ElasticPressLabs\\Upgrades() )->get_routines()['2.6.0']['geo_location_integration']['callback'], false );
-			`);
-			await loggedInPage.reload();
-			await loggedInPage.getByRole('button', { name: 'Other', exact: true }).click();
-			await loggedInPage.getByRole('button', { name: 'Geo Location', exact: true }).click();
-			await expect(legacy).toBeChecked({ checked });
+			await openGeoSettings(loggedInPage);
+			await expect(legacyCheckbox(loggedInPage)).toBeChecked({ checked });
 			await expect(key).toHaveValue('shared-test-key');
+			await expect(notice).toHaveCount(checked ? 1 : 0);
 		}
 
-		await wpCliEval(`
-			\\ElasticPress\\Features::factory()->update_feature(
-				'geo_location', [ 'google_maps_api_key' => '' ]
+		// No checkbox without a key.
+		await key.fill('');
+		await saveSettings(loggedInPage);
+		await openGeoSettings(loggedInPage);
+		await expect(legacyCheckbox(loggedInPage)).toHaveCount(0);
+	});
+
+	test('Explains why a key does not work, and keeps the legacy integration', async ({
+		loggedInPage,
+	}) => {
+		await maybeEnableFeature('geo_location');
+		await setUpGeoLocation('shared-test-key', true);
+		await openGeoSettings(loggedInPage);
+
+		// The key in the form is tested, saved or not.
+		await loggedInPage.getByLabel('Google Maps API Key', { exact: true }).fill(INVALID_KEY);
+		const message = await testKey(loggedInPage);
+
+		expect(message).toContain('Google did not accept the key');
+		expect(message).toContain('It does not work with Places API (Legacy).');
+
+		await legacyCheckbox(loggedInPage).setChecked(false);
+		await saveSettings(loggedInPage);
+		expect(await getGeoSettings()).toMatchObject({ google_maps_places_api: 'new' });
+	});
+
+	test('Removes the legacy integration for good once the key works with Places API (New)', async ({
+		loggedInPage,
+	}) => {
+		test.skip(!keys.new, 'No Places API (New) key');
+
+		await maybeEnableFeature('geo_location');
+		await setUpGeoLocation(keys.new, true);
+		await openGeoSettings(loggedInPage);
+
+		expect(await testKey(loggedInPage)).toContain('The key works with Places API (New).');
+
+		await legacyCheckbox(loggedInPage).setChecked(false);
+		await saveSettings(loggedInPage);
+		expect(await getGeoSettings()).not.toHaveProperty('google_maps_places_api');
+
+		await openGeoSettings(loggedInPage);
+		await expect(legacyCheckbox(loggedInPage)).toHaveCount(0);
+		await expect(
+			loggedInPage.getByText('Geo Location still uses Places API (Legacy)'),
+		).toHaveCount(0);
+	});
+
+	test('Keeps the legacy integration while the key only works with Places API (Legacy)', async ({
+		loggedInPage,
+	}) => {
+		test.skip(!keys.legacy, 'No Places API (Legacy) key');
+
+		await maybeEnableFeature('geo_location');
+		await setUpGeoLocation(keys.legacy, true);
+		await openGeoSettings(loggedInPage);
+
+		const message = await testKey(loggedInPage);
+		expect(message).toContain('Google refused the key for Places API (New).');
+		expect(message).toContain('It works with Places API (Legacy).');
+
+		await legacyCheckbox(loggedInPage).setChecked(false);
+		await saveSettings(loggedInPage);
+		expect(await getGeoSettings()).toMatchObject({ google_maps_places_api: 'new' });
+	});
+
+	test('Loads the editor scripts and Google Maps only in the post editor', async ({
+		loggedInPage,
+	}) => {
+		await maybeEnableFeature('geo_location');
+		await setUpGeoLocation('shared-test-key', false);
+
+		const isLoaded = () =>
+			loggedInPage.evaluate(
+				() =>
+					typeof window.epGeoLocation !== 'undefined' ||
+					!!document.querySelector('script[src*="maps.googleapis.com"]'),
 			);
-		`);
-		await loggedInPage.reload();
-		await loggedInPage.getByRole('button', { name: 'Other', exact: true }).click();
-		await loggedInPage.getByRole('button', { name: 'Geo Location', exact: true }).click();
-		await expect(legacy).toHaveCount(0);
+
+		for await (const path of ['index.php', 'admin.php?page=elasticpress', 'edit.php']) {
+			await goToAdminPage(loggedInPage, path);
+			expect(await isLoaded(), path).toBe(false);
+		}
+
+		await goToAdminPage(loggedInPage, 'post-new.php');
+		await expect.poll(isLoaded).toBe(true);
 	});
 
 	for (const integration of ['Legacy', 'New']) {
 		test(`Selects an address using Places API (${integration})`, async ({ loggedInPage }) => {
-			test.skip(!process.env.GOOGLE_MAPS_API_KEY, 'Google Maps API key is not available');
+			const key = integration === 'Legacy' ? keys.legacy || keys.both : keys.new;
+			test.skip(!key, `No Places API (${integration}) key`);
 
 			await maybeEnableFeature('geo_location');
-			await wpCliEval(`
-				\\ElasticPress\\Features::factory()->update_feature(
-					'geo_location', [ 'google_maps_api_key' => 'shared-test-key' ]
-				);
-				\\ElasticPress\\Utils\\delete_option( \\ElasticPressLabs\\Upgrades::GEO_LOCATION_LEGACY_OPTION );
-				call_user_func( ( new \\ElasticPressLabs\\Upgrades() )->get_routines()['2.6.0']['geo_location_integration']['callback'], false );
-			`);
-			await goToAdminPage(loggedInPage, 'admin.php?page=elasticpress');
-			await loggedInPage.getByRole('button', { name: 'Other', exact: true }).click();
-			await loggedInPage.getByRole('button', { name: 'Geo Location', exact: true }).click();
-			await loggedInPage
-				.getByLabel('Google Maps API Key', { exact: true })
-				.fill(process.env.GOOGLE_MAPS_API_KEY || '');
-			await loggedInPage
-				.getByLabel('Use the legacy Google Maps integration', { exact: true })
-				.setChecked(integration === 'Legacy');
-
-			const saved = loggedInPage.waitForResponse(
-				(response) =>
-					response.url().includes('/elasticpress/v1/features') &&
-					response.request().method() === 'POST',
-			);
-
-			await loggedInPage.getByRole('button', { name: 'Save changes', exact: true }).click();
-			await saved;
+			expect(await setUpGeoLocation(key, integration === 'Legacy')).toMatchObject({
+				google_maps_api_key: key,
+			});
 			await goToAdminPage(loggedInPage, 'post-new.php');
 
 			const panel = loggedInPage.getByRole('button', {
