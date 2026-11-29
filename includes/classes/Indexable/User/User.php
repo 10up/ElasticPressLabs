@@ -386,7 +386,9 @@ class User extends Indexable {
 			 * @since 2.1.0
 			 * @return  {boolean}
 			 */
-			if ( apply_filters( 'ep_user_search_remove_wildcards', true, $query, $query_vars ) ) {
+			$remove_wildcards = apply_filters( 'ep_user_search_remove_wildcards', true, $query, $query_vars );
+
+			if ( $remove_wildcards ) {
 				$query_vars['search'] = trim( $query_vars['search'], '*' );
 			}
 
@@ -467,11 +469,16 @@ class User extends Indexable {
 			$search_algorithm        = $this->get_search_algorithm( $query_vars['search'], $prepared_search_fields, $query_vars );
 			$formatted_args['query'] = $search_algorithm->get_query( 'user', $query_vars['search'], $prepared_search_fields, $query_vars );
 
-			$has_url_column = in_array( 'user_url', $query_vars['search_columns'] ?? [], true );
-			$has_url_field  = in_array( 'user_url', $prepared_search_fields, true );
-			$is_default     = 'default' === $search_algorithm->get_slug();
+			$url_search = trim( $query_vars['search'] );
 
-			if ( $has_url_column && $has_url_field && $is_default ) {
+			if ( $remove_wildcards ) {
+				$url_search = trim( $url_search, '*' );
+			}
+
+			$is_full_url = 1 === preg_match( '~^https?://\S+$~i', $url_search );
+			$is_default  = 'default' === $search_algorithm->get_slug();
+
+			if ( $is_full_url && $is_default ) {
 				$formatted_args['query'] = $this->require_url_search_terms( $formatted_args['query'], $query_vars['search'], $prepared_search_fields );
 			}
 		} else {
@@ -525,12 +532,10 @@ class User extends Indexable {
 	}
 
 	/**
-	 * Require all URL terms in the default algorithm's optional-term match.
+	 * Require all terms for a full HTTP(S) URL search.
 	 *
-	 * Keep text analysis for domain and case-insensitive searches, while preventing
-	 * a shared scheme from matching an unrelated URL. Other fields retain their
-	 * original matching behavior. Clauses with an explicit operator or a different
-	 * field/query shape are left alone.
+	 * Keep the existing fields, text analysis, and scoring structure. Explicit
+	 * matching/scoring policies and customized field/query shapes are left alone.
 	 *
 	 * @param array  $query         Search query.
 	 * @param string $search        Search text.
@@ -542,30 +547,17 @@ class User extends Indexable {
 			$match             = $clause['multi_match'] ?? [];
 			$has_search_fields = ( $match['fields'] ?? [] ) === $search_fields;
 			$has_search_text   = ( $match['query'] ?? '' ) === $search;
-			$is_optional_match = isset( $match['fuzziness'] ) && ! isset( $match['operator'] ) && ! isset( $match['type'] );
+			$has_custom_policy = array_key_exists( 'operator', $match )
+				|| array_key_exists( 'type', $match )
+				|| array_key_exists( 'minimum_should_match', $match )
+				|| array_key_exists( 'tie_breaker', $match );
+			$is_optional_match = isset( $match['fuzziness'] ) && ! $has_custom_policy;
 
 			if ( ! $has_search_fields || ! $has_search_text || ! $is_optional_match ) {
 				continue;
 			}
 
-			$url_match             = $match;
-			$url_match['fields']   = [ 'user_url' ];
-			$url_match['operator'] = 'and';
-			$other_fields          = array_values( array_diff( $search_fields, [ 'user_url' ] ) );
-
-			$query['bool']['should'][ $key ] = [ 'multi_match' => $url_match ];
-
-			if ( $other_fields ) {
-				$match['fields']                 = $other_fields;
-				$query['bool']['should'][ $key ] = [
-					'dis_max' => [
-						'queries' => [
-							[ 'multi_match' => $match ],
-							[ 'multi_match' => $url_match ],
-						],
-					],
-				];
-			}
+			$query['bool']['should'][ $key ]['multi_match']['operator'] = 'and';
 		}
 
 		return $query;
