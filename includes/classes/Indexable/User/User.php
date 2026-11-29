@@ -386,7 +386,9 @@ class User extends Indexable {
 			 * @since 2.1.0
 			 * @return  {boolean}
 			 */
-			if ( apply_filters( 'ep_user_search_remove_wildcards', true, $query, $query_vars ) ) {
+			$remove_wildcards = apply_filters( 'ep_user_search_remove_wildcards', true, $query, $query_vars );
+
+			if ( $remove_wildcards ) {
 				$query_vars['search'] = trim( $query_vars['search'], '*' );
 			}
 
@@ -466,6 +468,19 @@ class User extends Indexable {
 
 			$search_algorithm        = $this->get_search_algorithm( $query_vars['search'], $prepared_search_fields, $query_vars );
 			$formatted_args['query'] = $search_algorithm->get_query( 'user', $query_vars['search'], $prepared_search_fields, $query_vars );
+
+			$url_search = trim( $query_vars['search'] );
+
+			if ( $remove_wildcards ) {
+				$url_search = trim( $url_search, '*' );
+			}
+
+			$is_full_url = 1 === preg_match( '~^https?://\S+$~i', $url_search );
+			$is_default  = 'default' === $search_algorithm->get_slug();
+
+			if ( $is_full_url && $is_default ) {
+				$formatted_args['query'] = $this->require_url_search_terms( $formatted_args['query'], $query_vars['search'], $prepared_search_fields );
+			}
 		} else {
 			$formatted_args['query']['match_all'] = [
 				'boost' => 1,
@@ -514,6 +529,38 @@ class User extends Indexable {
 		 * @return  {array} New query
 		 */
 		return apply_filters( 'ep_user_formatted_args', $formatted_args, $query_vars, $query );
+	}
+
+	/**
+	 * Require all terms for a full HTTP(S) URL search.
+	 *
+	 * Keep the existing fields, text analysis, and scoring structure. Explicit
+	 * matching/scoring policies and customized field/query shapes are left alone.
+	 *
+	 * @param array  $query         Search query.
+	 * @param string $search        Search text.
+	 * @param array  $search_fields Prepared search fields.
+	 * @return array
+	 */
+	protected function require_url_search_terms( array $query, string $search, array $search_fields ): array {
+		foreach ( $query['bool']['should'] ?? [] as $key => $clause ) {
+			$match             = $clause['multi_match'] ?? [];
+			$has_search_fields = ( $match['fields'] ?? [] ) === $search_fields;
+			$has_search_text   = ( $match['query'] ?? '' ) === $search;
+			$has_custom_policy = array_key_exists( 'operator', $match )
+				|| array_key_exists( 'type', $match )
+				|| array_key_exists( 'minimum_should_match', $match )
+				|| array_key_exists( 'tie_breaker', $match );
+			$is_optional_match = isset( $match['fuzziness'] ) && ! $has_custom_policy;
+
+			if ( ! $has_search_fields || ! $has_search_text || ! $is_optional_match ) {
+				continue;
+			}
+
+			$query['bool']['should'][ $key ]['multi_match']['operator'] = 'and';
+		}
+
+		return $query;
 	}
 
 	/**
