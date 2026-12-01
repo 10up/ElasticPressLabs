@@ -114,7 +114,7 @@ class GeoLocation extends Feature {
 		$this->settings_schema = [
 			[
 				'default' => '',
-				'help'    => __( 'Providing a Google Maps API key enables an autocomplete address field that automatically fetches the latitude and longitude.', 'elasticpress-labs' ),
+				'help'    => __( 'Providing a Google Maps API key enables an autocomplete address field that automatically fetches the latitude and longitude. This key is visible to everyone who can edit posts, so restrict it in the Google Cloud console: limit it to the APIs this feature uses, and to your site\'s address as HTTP referrer.', 'elasticpress-labs' ),
 				'key'     => 'google_maps_api_key',
 				'label'   => __( 'Google Maps API Key', 'elasticpress-labs' ),
 				'type'    => 'text',
