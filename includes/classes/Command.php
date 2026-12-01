@@ -26,9 +26,9 @@ class Command extends WP_CLI_Command {
 	 * Run the ElasticPress Labs upgrade routines.
 	 *
 	 * By default, runs the routines added since the Labs version stored for the site, then
-	 * stores the current version. The same routines run automatically on the next admin page
-	 * load; this command runs them now (useful in deploy scripts). Every routine is safe to run
-	 * again.
+	 * stores the current version. The same routines run automatically: the early ones on the
+	 * first request after the update, the others on the next admin page load. This command runs
+	 * them now (useful in deploy scripts). Every routine is safe to run again.
 	 *
 	 * ## OPTIONS
 	 *
