@@ -27,24 +27,45 @@ const setCookie = (name, value, originalAttributes = {}) => {
 	document.cookie = updatedCookie;
 };
 
+const getCookie = (name) =>
+	`; ${document.cookie}`
+		.split(`; ${encodeURIComponent(name)}=`)
+		.pop()
+		.split(';')[0];
+
 document.addEventListener('DOMContentLoaded', () => {
 	if (navigator.geolocation) {
 		navigator.geolocation.getCurrentPosition(
 			(position) => {
 				const { latitude, longitude } = position.coords;
-				const cookieCurrentValue = `; ${document.cookie}`
-					.split(`; ep_coordinates=`)
-					.pop()
-					.split(';')[0];
+				const cookieCurrentValue = getCookie('ep_coordinates');
 
+				// Browsers drop Secure cookies on HTTP pages, except sometimes on localhost.
 				setCookie('ep_coordinates', `${latitude},${longitude}`, {
-					secure: true,
+					...(window.location.protocol === 'https:' ? { secure: true } : {}),
 					'max-age': 3600,
 				});
 
-				if (!cookieCurrentValue) {
-					window.location.reload();
+				if (cookieCurrentValue) {
+					return;
 				}
+
+				// Reloading without the cookie would ask for the position and reload again, forever.
+				if (!getCookie('ep_coordinates')) {
+					/**
+					 * Allow handling the case where the browser did not store the
+					 * coordinates cookie, for example when cookies are blocked.
+					 *
+					 * @action epLabs.GeoLocation.cookieNotStored
+					 * @since 2.6.0
+					 *
+					 * @param {object} coords Coordinates of the user.
+					 */
+					doAction('epLabs.GeoLocation.cookieNotStored', position.coords);
+					return;
+				}
+
+				window.location.reload();
 			},
 			(error) => {
 				/**
