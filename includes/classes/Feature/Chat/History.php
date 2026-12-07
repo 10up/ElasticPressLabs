@@ -244,7 +244,8 @@ class History {
 	}
 
 	/**
-	 * Trash, restore, or delete conversations the user may delete.
+	 * Trash, restore, or delete conversations the user may delete. Only conversations in the
+	 * trash are restored or deleted.
 	 *
 	 * @param string $action Action.
 	 * @param array  $ids    Conversation post IDs.
@@ -255,6 +256,11 @@ class History {
 
 		foreach ( $ids as $id ) {
 			if ( Storage::POST_TYPE !== get_post_type( $id ) || ! current_user_can( 'delete_post', $id ) ) {
+				continue;
+			}
+
+			// Bulk actions share one nonce, so a request from the All view can ask for these too.
+			if ( 'trash' !== $action && 'trash' !== get_post_status( $id ) ) {
 				continue;
 			}
 
