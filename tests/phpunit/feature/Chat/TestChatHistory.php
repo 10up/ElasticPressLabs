@@ -371,9 +371,32 @@ class TestChatHistory extends \WP_UnitTestCase {
 		$this->assertSame( 'private', get_post_status( $ep_chat_id ) );
 		$this->assertCount( 1, $this->storage->get( $ep_chat_id )['turns'] );
 
+		$this->assertSame( 1, $history->apply_action( 'trash', [ $ep_chat_id ] ) );
 		$this->assertSame( 1, $history->apply_action( 'delete', [ $ep_chat_id ] ) );
 		$this->assertNull( get_post( $ep_chat_id ) );
 		$this->assertNull( get_comment( $accepted['question_id'] ) );
+	}
+
+	/**
+	 * Restore and delete only touch conversations in the trash, as bulk actions share one nonce.
+	 *
+	 * @group chat
+	 */
+	public function test_restore_and_delete_need_the_trash() {
+		$this->login_as( 'author' );
+
+		$active  = $this->storage->accept_question( 'Active?' )['ep_chat_id'];
+		$trashed = $this->storage->accept_question( 'Trashed?' )['ep_chat_id'];
+		$history = new History();
+
+		$history->apply_action( 'trash', [ $trashed ] );
+
+		$this->assertSame( 1, $history->apply_action( 'delete', [ $active, $trashed ] ) );
+		$this->assertSame( 'private', get_post_status( $active ) );
+		$this->assertNull( get_post( $trashed ) );
+
+		$this->assertSame( 0, $history->apply_action( 'untrash', [ $active ] ) );
+		$this->assertSame( 'private', get_post_status( $active ) );
 	}
 
 	/**
