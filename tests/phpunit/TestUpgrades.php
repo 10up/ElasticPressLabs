@@ -31,6 +31,13 @@ class TestUpgrades extends \WP_UnitTestCase {
 	protected $returns = [];
 
 	/**
+	 * Versions whose fake routine is an early one.
+	 *
+	 * @var string[]
+	 */
+	protected $early = [];
+
+	/**
 	 * Setup each test.
 	 */
 	public function set_up() {
@@ -38,8 +45,11 @@ class TestUpgrades extends \WP_UnitTestCase {
 
 		$this->calls   = [];
 		$this->returns = [];
+		$this->early   = [];
 
 		Utils\delete_option( Upgrades::VERSION_OPTION );
+		Utils\delete_option( Upgrades::EARLY_VERSION_OPTION );
+		Utils\delete_option( Upgrades::RECHECK_OPTION );
 		Utils\delete_option( Upgrades::FAILURES_OPTION );
 		Utils\delete_option( Upgrades::ACTIONS_OPTION );
 		Utils\delete_option( 'ep_hide_' . Upgrades::ACTIONS_NOTICE . '_notice' );
@@ -63,6 +73,7 @@ class TestUpgrades extends \WP_UnitTestCase {
 			$routines[ $version ] = [
 				"routine_{$version}" => [
 					'label'    => "Routine {$version}",
+					'early'    => in_array( $version, $this->early, true ),
 					'callback' => function ( $dry_run ) use ( $version ) {
 						$this->calls[] = [ $version, $dry_run ];
 
@@ -340,28 +351,146 @@ class TestUpgrades extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * After a mapping is put, routines that needed someone's action run again on the next
-	 * admin request. Without such routines, nothing changes.
+	 * After a mapping is put, only the routines that needed someone's action run again, on the
+	 * next admin request. The stored version is not touched. Without such routines, nothing changes.
 	 *
 	 * @group upgrades
 	 */
-	public function test_put_mapping_rechecks_needed_actions() {
+	public function test_put_mapping_rechecks_only_routines_that_needed_action() {
 		$upgrades = new Upgrades();
 		$upgrades->setup();
 
 		Utils\update_option( Upgrades::VERSION_OPTION, ELASTICPRESS_LABS_VERSION );
 
 		do_action( 'ep_after_put_mapping', 'index', [] );
-		$this->assertSame( ELASTICPRESS_LABS_VERSION, Utils\get_option( Upgrades::VERSION_OPTION ) );
+		$this->assertFalse( Utils\get_option( Upgrades::RECHECK_OPTION ) );
 
-		Utils\update_option( Upgrades::ACTIONS_OPTION, [ [ 'message' => 'Run a sync' ] ] );
+		$this->returns[ ELASTICPRESS_LABS_VERSION ] = [
+			'status'  => Upgrades::NEEDS_ACTION,
+			'message' => 'Run a sync',
+		];
+		$upgrades->run( [ 'force' => true ] );
 
 		do_action( 'ep_after_put_mapping', 'index', [] );
-		$this->assertFalse( Utils\get_option( Upgrades::VERSION_OPTION ) );
+		$this->assertSame( [ ELASTICPRESS_LABS_VERSION . ':routine_' . ELASTICPRESS_LABS_VERSION ], Utils\get_option( Upgrades::RECHECK_OPTION ) );
+		$this->assertSame( ELASTICPRESS_LABS_VERSION, Utils\get_option( Upgrades::VERSION_OPTION ) );
 		$this->assertSame( [], $upgrades->add_actions_notice( [] ) );
 
+		unset( $this->returns[ ELASTICPRESS_LABS_VERSION ] );
+		$this->calls = [];
+
 		$upgrades->maybe_run();
-		$this->assertSame( [ '0.0.1', ELASTICPRESS_LABS_VERSION ], $this->ran_versions() );
+		$this->assertSame( [ ELASTICPRESS_LABS_VERSION ], $this->ran_versions() );
+		$this->assertFalse( Utils\get_option( Upgrades::RECHECK_OPTION ) );
+		$this->assertSame( [], $upgrades->add_actions_notice( [] ) );
+
+		// Nothing left to check.
+		$this->calls = [];
+		$upgrades->maybe_run();
+		$this->assertSame( [], $this->calls );
+	}
+
+	/**
+	 * A routine that still needs action shows its notice again, and one that fails is
+	 * checked again after the backoff.
+	 *
+	 * @group upgrades
+	 */
+	public function test_recheck_keeps_needed_actions_and_failures() {
+		$upgrades = new Upgrades();
+
+		Utils\update_option( Upgrades::VERSION_OPTION, ELASTICPRESS_LABS_VERSION );
+		$routine = ELASTICPRESS_LABS_VERSION . ':routine_' . ELASTICPRESS_LABS_VERSION;
+
+		$this->returns[ ELASTICPRESS_LABS_VERSION ] = [
+			'status'  => Upgrades::NEEDS_ACTION,
+			'message' => 'Run a sync',
+		];
+		Utils\update_option( Upgrades::RECHECK_OPTION, [ $routine ] );
+
+		$upgrades->maybe_run();
+		$this->assertFalse( Utils\get_option( Upgrades::RECHECK_OPTION ) );
+		$this->assertArrayHasKey( Upgrades::ACTIONS_NOTICE, $upgrades->add_actions_notice( [] ) );
+
+		$this->returns[ ELASTICPRESS_LABS_VERSION ] = [
+			'status'  => Upgrades::FAILED,
+			'message' => 'down',
+		];
+		Utils\update_option( Upgrades::RECHECK_OPTION, [ $routine ] );
+
+		$upgrades->maybe_run();
+		$this->assertSame( [ $routine ], Utils\get_option( Upgrades::RECHECK_OPTION ) );
+		$this->assertNotEmpty( Utils\get_transient( Upgrades::BACKOFF_TRANSIENT ) );
+		$this->assertSame( ELASTICPRESS_LABS_VERSION, Utils\get_option( Upgrades::VERSION_OPTION ) );
+	}
+
+	/**
+	 * Early routines run once, on any request, whoever makes it, and store their own version.
+	 * Admin runs skip them.
+	 *
+	 * @group upgrades
+	 */
+	public function test_early_routines_run_once_on_any_request() {
+		$this->early = [ '0.0.1' ];
+		wp_set_current_user( 0 );
+
+		$upgrades = new Upgrades();
+		$upgrades->maybe_run_early();
+
+		$this->assertSame( [ '0.0.1' ], $this->ran_versions() );
+		$this->assertSame( ELASTICPRESS_LABS_VERSION, Utils\get_option( Upgrades::EARLY_VERSION_OPTION ) );
+		$this->assertFalse( Utils\get_option( Upgrades::VERSION_OPTION ) );
+
+		$this->calls = [];
+		$upgrades->maybe_run_early();
+		$this->assertSame( [], $this->calls );
+
+		wp_set_current_user( $this->factory()->user->create( [ 'role' => 'administrator' ] ) );
+		$upgrades->maybe_run();
+		$this->assertSame( [ ELASTICPRESS_LABS_VERSION ], $this->ran_versions() );
+		$this->assertSame( ELASTICPRESS_LABS_VERSION, Utils\get_option( Upgrades::VERSION_OPTION ) );
+	}
+
+	/**
+	 * A run of both kinds (the WP-CLI command) stores the version of each kind that did not
+	 * fail. The failures of a kind stay listed until a run of that kind.
+	 *
+	 * @group upgrades
+	 */
+	public function test_each_kind_of_routine_stores_its_version_and_failures() {
+		$this->early            = [ '0.0.1' ];
+		$this->returns['0.0.1'] = [
+			'status'  => Upgrades::FAILED,
+			'message' => 'early failure',
+		];
+
+		$upgrades = new Upgrades();
+		$upgrades->run();
+
+		$this->assertFalse( Utils\get_option( Upgrades::EARLY_VERSION_OPTION ) );
+		$this->assertSame( ELASTICPRESS_LABS_VERSION, Utils\get_option( Upgrades::VERSION_OPTION ) );
+		$this->assertSame( [ 'early failure' ], array_column( Utils\get_option( Upgrades::FAILURES_OPTION ), 'message' ) );
+
+		// Automatic early runs wait for the backoff.
+		$this->calls = [];
+		$upgrades->maybe_run_early();
+		$this->assertSame( [], $this->calls );
+
+		// A run of the other routines keeps the early failure.
+		$upgrades->run(
+			[
+				'force' => true,
+				'early' => false,
+			]
+		);
+		$this->assertSame( [ 'early failure' ], array_column( Utils\get_option( Upgrades::FAILURES_OPTION ), 'message' ) );
+
+		unset( $this->returns['0.0.1'] );
+		Utils\delete_transient( Upgrades::BACKOFF_TRANSIENT );
+
+		$upgrades->maybe_run_early();
+		$this->assertSame( ELASTICPRESS_LABS_VERSION, Utils\get_option( Upgrades::EARLY_VERSION_OPTION ) );
+		$this->assertFalse( Utils\get_option( Upgrades::FAILURES_OPTION ) );
 	}
 
 	/**

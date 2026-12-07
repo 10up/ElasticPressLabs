@@ -15,17 +15,21 @@ use ElasticPress\Utils;
  * Runs the routines needed when ElasticPress Labs is updated.
  *
  * Works like the ElasticPress Upgrades class: each routine belongs to the Labs
- * version that introduced it, and runs once when a site moves past that version.
- * Differences:
+ * version that introduced it, and runs once when a site moves past that version
+ * (on a new install too). There are two kinds of routines:
  *
- * - routines run on `admin_init` for users who can manage ElasticPress (never on front-end
- *   requests), one run at a time, or through `wp elasticpress-labs run-upgrades`;
- * - the stored version only moves forward after every routine succeeded, so a
- *   failed routine (Elasticsearch down, for example) runs again later;
- * - after a failure, automatic runs wait an hour and an admin notice lists the failures;
- * - a routine that cannot finish without someone's action (like a sync with `--setup`)
- *   does not block the version: a dismissible notice says what to do, and the routines run
- *   again after the next full mapping update to check it.
+ * - early routines (`'early' => true`) only change the database. Like the ElasticPress
+ *   routines, they run on `init` of the first request after the update, whoever makes it,
+ *   so nothing runs with the old data in the meantime;
+ * - the other routines may send requests to Elasticsearch, so they run on `admin_init` for
+ *   users who can manage ElasticPress (never on front-end requests), one run at a time.
+ *
+ * Both also run through `wp elasticpress-labs run-upgrades`. Each kind stores the last version
+ * whose routines all succeeded, so a failed routine (Elasticsearch down, for example) runs
+ * again later. After a failure, automatic runs wait an hour and an admin notice lists the
+ * failures. A routine that cannot finish without someone's action (like a sync with
+ * `--setup`) does not block the version: a dismissible notice says what to do, and that
+ * routine runs again after the next full mapping update to check it.
  *
  * Routines must be idempotent: they can run again with `--routine` or `--force`.
  * A routine receives `$dry_run` and returns
@@ -37,6 +41,17 @@ class Upgrades {
 	 * Option that stores the last Labs version whose routines all ran.
 	 */
 	const VERSION_OPTION = 'ep_labs_version';
+
+	/**
+	 * Option that stores the last Labs version whose early routines all ran.
+	 */
+	const EARLY_VERSION_OPTION = 'ep_labs_early_version';
+
+	/**
+	 * Option that stores the routines to run again on the next admin request, as
+	 * `version:routine_id`, after a mapping update.
+	 */
+	const RECHECK_OPTION = 'ep_labs_upgrade_recheck';
 
 	/**
 	 * Option that stores the failures of the last run, for the admin notice.
@@ -76,6 +91,8 @@ class Upgrades {
 	 * Hook the automatic run and the failure notice.
 	 */
 	public function setup() {
+		// After ElasticPress registers the features (`plugins_loaded`) and sets up the active ones (`init`, priority 0).
+		add_action( 'init', [ $this, 'maybe_run_early' ], 1 );
 		add_action( 'admin_init', [ $this, 'maybe_run' ] );
 		add_filter( 'ep_admin_notices', [ $this, 'add_failures_notice' ] );
 		add_filter( 'ep_admin_notices', [ $this, 'add_actions_notice' ] );
@@ -85,11 +102,16 @@ class Upgrades {
 	/**
 	 * The routines, grouped by the Labs version that introduced them.
 	 *
-	 * @return array[] `[ version => [ routine_id => [ 'label' => string, 'callback' => callable ] ] ]`
+	 * @return array[] `[ version => [ routine_id => [ 'label' => string, 'callback' => callable, 'early' => bool ] ] ]`
 	 */
 	public function get_routines(): array {
 		$routines = [
 			'2.6.0' => [
+				'geo_location_integration'  => [
+					'label'    => __( 'Keep Places API (Legacy) for Geo Location sites with a Google Maps API key', 'elasticpress-labs' ),
+					'callback' => [ $this, 'upgrade_geo_location_integration' ],
+					'early'    => true,
+				],
 				'vector_embeddings_mapping' => [
 					'label'    => __( 'Add missing Vector Embeddings fields to the post index mapping', 'elasticpress-labs' ),
 					'callback' => [ $this, 'upgrade_vector_embeddings_mapping' ],
@@ -102,7 +124,8 @@ class Upgrades {
 		 *
 		 * @hook ep_labs_upgrade_routines
 		 * @since 2.6.0
-		 * @param {array} $routines `[ version => [ routine_id => [ 'label' => string, 'callback' => callable ] ] ]`
+		 * @param {array} $routines `[ version => [ routine_id => [ 'label' => string, 'callback' => callable, 'early' => bool ] ] ]`.
+		 *                          `early` routines only change the database and run on the first request after an update.
 		 * @return {array} New routines
 		 */
 		$routines = (array) apply_filters( 'ep_labs_upgrade_routines', $routines );
@@ -113,16 +136,34 @@ class Upgrades {
 	}
 
 	/**
-	 * The last Labs version whose routines all ran, or false if none did.
+	 * The last Labs version whose routines (or early routines) all ran, or false if none did.
 	 *
+	 * @param bool $early Whether to get the version of the early routines.
 	 * @return string|false
 	 */
-	public function get_stored_version() {
-		return Utils\get_option( self::VERSION_OPTION, false );
+	public function get_stored_version( bool $early = false ) {
+		return Utils\get_option( $early ? self::EARLY_VERSION_OPTION : self::VERSION_OPTION, false );
 	}
 
 	/**
-	 * Run the pending routines on admin requests, when there are any.
+	 * Run the pending early routines, on any request.
+	 *
+	 * @since 2.6.0
+	 */
+	public function maybe_run_early() {
+		if ( ELASTICPRESS_LABS_VERSION === $this->get_stored_version( true ) ) {
+			return;
+		}
+
+		if ( Utils\get_transient( self::BACKOFF_TRANSIENT ) ) {
+			return;
+		}
+
+		$this->run( [ 'early' => true ] );
+	}
+
+	/**
+	 * Run the pending routines, and the ones to check again, on admin requests.
 	 *
 	 * Only for users who can manage ElasticPress, as routines send requests to Elasticsearch
 	 * for every site, and only one request runs them at a time.
@@ -132,7 +173,10 @@ class Upgrades {
 			return;
 		}
 
-		if ( ELASTICPRESS_LABS_VERSION === $this->get_stored_version() ) {
+		$pending = ELASTICPRESS_LABS_VERSION !== $this->get_stored_version();
+		$recheck = array_filter( (array) Utils\get_option( self::RECHECK_OPTION, [] ) );
+
+		if ( ! $pending && ! $recheck ) {
 			return;
 		}
 
@@ -147,7 +191,18 @@ class Upgrades {
 		Utils\set_transient( self::LOCK_TRANSIENT, time(), 5 * MINUTE_IN_SECONDS );
 
 		try {
-			$this->run();
+			if ( $pending ) {
+				$this->run( [ 'early' => false ] );
+			}
+
+			if ( $recheck ) {
+				$results = $this->run( [ 'only' => $recheck ] );
+
+				// After a failure, they are checked again when the backoff ends.
+				if ( ! wp_list_filter( $results, [ 'status' => self::FAILED ] ) ) {
+					Utils\delete_option( self::RECHECK_OPTION );
+				}
+			}
 		} finally {
 			Utils\delete_transient( self::LOCK_TRANSIENT );
 		}
@@ -159,24 +214,30 @@ class Upgrades {
 	 * @param array $args {
 	 *     Optional.
 	 *
-	 *     @type string $routine Only run the routines of this version, whatever the stored version.
-	 *                           The stored version is not changed.
-	 *     @type bool   $force   Run every routine up to the current version.
-	 *     @type bool   $dry_run Report what would run. Nothing is changed.
+	 *     @type string    $routine Only run the routines of this version, whatever the stored version.
+	 *                              The stored version is not changed.
+	 *     @type string[]  $only    Only run these routines (`version:routine_id`), whatever the stored
+	 *                              version. The stored version is not changed.
+	 *     @type bool|null $early   Only run the early routines (true) or the other ones (false).
+	 *                              Default null, both.
+	 *     @type bool      $force   Run every routine up to the current version.
+	 *     @type bool      $dry_run Report what would run. Nothing is changed.
 	 * }
-	 * @return array[] One row per routine and site: `version`, `routine`, `label`, `site_id`, `status`, `message`.
+	 * @return array[] One row per routine and site: `version`, `routine`, `label`, `early`, `site_id`, `status`, `message`.
 	 */
 	public function run( array $args = [] ): array {
 		$args = wp_parse_args(
 			$args,
 			[
 				'routine' => '',
+				'only'    => [],
+				'early'   => null,
 				'force'   => false,
 				'dry_run' => false,
 			]
 		);
 
-		$routines = $this->select_routines( (string) $args['routine'], (bool) $args['force'] );
+		$routines = $this->select_routines( $args );
 		$results  = [];
 
 		foreach ( $this->get_site_ids() as $site_id ) {
@@ -189,6 +250,7 @@ class Upgrades {
 							'version' => $version,
 							'routine' => $routine_id,
 							'label'   => $routine['label'] ?? $routine_id,
+							'early'   => ! empty( $routine['early'] ),
 							'site_id' => get_current_blog_id(),
 						],
 						$this->run_routine( $routine, (bool) $args['dry_run'] )
@@ -202,7 +264,7 @@ class Upgrades {
 		}
 
 		if ( ! $args['dry_run'] ) {
-			$this->record( $results, '' === (string) $args['routine'] );
+			$this->record( $results, $args );
 		}
 
 		return $results;
@@ -211,30 +273,41 @@ class Upgrades {
 	/**
 	 * Routines to run.
 	 *
-	 * @param string $version Only this version's routines, if set.
-	 * @param bool   $force   Every routine up to the current version.
+	 * @param array $args Arguments of `run()`.
 	 * @return array[]
 	 */
-	protected function select_routines( string $version, bool $force ): array {
-		$routines = $this->get_routines();
+	protected function select_routines( array $args ): array {
+		$selected = [];
+		$stored   = [
+			'early' => $this->get_stored_version( true ),
+			'other' => $this->get_stored_version(),
+		];
 
-		if ( '' !== $version ) {
-			return isset( $routines[ $version ] ) ? [ $version => $routines[ $version ] ] : [];
-		}
+		foreach ( $this->get_routines() as $version => $version_routines ) {
+			foreach ( (array) $version_routines as $routine_id => $routine ) {
+				$early = ! empty( $routine['early'] );
 
-		$stored = $this->get_stored_version();
-
-		return array_filter(
-			$routines,
-			function ( $routine_version ) use ( $stored, $force ) {
-				if ( version_compare( $routine_version, ELASTICPRESS_LABS_VERSION, '>' ) ) {
-					return false;
+				if ( null !== $args['early'] && (bool) $args['early'] !== $early ) {
+					continue;
 				}
 
-				return $force || ! $stored || version_compare( $stored, $routine_version, '<' );
-			},
-			ARRAY_FILTER_USE_KEY
-		);
+				if ( ! empty( $args['only'] ) ) {
+					$is_selected = in_array( "{$version}:{$routine_id}", (array) $args['only'], true );
+				} elseif ( '' !== (string) $args['routine'] ) {
+					$is_selected = (string) $version === (string) $args['routine'];
+				} else {
+					$routine_stored = $stored[ $early ? 'early' : 'other' ];
+					$is_selected    = version_compare( $version, ELASTICPRESS_LABS_VERSION, '<=' )
+						&& ( $args['force'] || ! $routine_stored || version_compare( $routine_stored, $version, '<' ) );
+				}
+
+				if ( $is_selected ) {
+					$selected[ $version ][ $routine_id ] = $routine;
+				}
+			}
+		}
+
+		return $selected;
 	}
 
 	/**
@@ -312,31 +385,50 @@ class Upgrades {
 	/**
 	 * Store the outcome of a run.
 	 *
-	 * Routines that need someone's action are stored for their notice. Without failures, a
-	 * run of the pending (or all) routines stores the current version and clears old failures.
-	 * With failures, the version is kept, the failures are stored for the notice, and automatic
-	 * runs pause for an hour.
+	 * Routines that need someone's action are stored for their notice (early routines never
+	 * do). The failures of the kinds of routines the run covered replace the stored ones, for
+	 * the notice. For each kind without failures, a run of the pending (or all) routines stores
+	 * the current version. After a failure, automatic runs pause for an hour.
 	 *
-	 * @param array $results       Run results.
-	 * @param bool  $store_version Whether the run covered the pending routines, not a single version.
+	 * @param array $results Run results.
+	 * @param array $args    Arguments of `run()`.
 	 */
-	protected function record( array $results, bool $store_version ) {
-		$this->record_actions( array_values( wp_list_filter( $results, [ 'status' => self::NEEDS_ACTION ] ) ) );
+	protected function record( array $results, array $args ) {
+		$kinds = null === $args['early'] ? [ true, false ] : [ (bool) $args['early'] ];
+
+		if ( true !== $args['early'] ) {
+			$this->record_actions( array_values( wp_list_filter( $results, [ 'status' => self::NEEDS_ACTION ] ) ) );
+		}
 
 		$failures = array_values( wp_list_filter( $results, [ 'status' => self::FAILED ] ) );
+		$previous = array_filter(
+			(array) Utils\get_option( self::FAILURES_OPTION, [] ),
+			function ( $failure ) use ( $kinds ) {
+				return ! in_array( ! empty( $failure['early'] ), $kinds, true );
+			}
+		);
+		$all      = array_merge( array_values( $previous ), $failures );
+
+		if ( $all ) {
+			Utils\update_option( self::FAILURES_OPTION, $all );
+		} else {
+			Utils\delete_option( self::FAILURES_OPTION );
+			Utils\delete_transient( self::BACKOFF_TRANSIENT );
+		}
 
 		if ( $failures ) {
-			Utils\update_option( self::FAILURES_OPTION, $failures );
 			Utils\set_transient( self::BACKOFF_TRANSIENT, time(), HOUR_IN_SECONDS );
+		}
+
+		if ( '' !== (string) $args['routine'] || ! empty( $args['only'] ) ) {
 			return;
 		}
 
-		if ( $store_version ) {
-			Utils\update_option( self::VERSION_OPTION, ELASTICPRESS_LABS_VERSION );
+		foreach ( $kinds as $early ) {
+			if ( ! wp_list_filter( $failures, [ 'early' => $early ] ) ) {
+				Utils\update_option( $early ? self::EARLY_VERSION_OPTION : self::VERSION_OPTION, ELASTICPRESS_LABS_VERSION );
+			}
 		}
-
-		Utils\delete_option( self::FAILURES_OPTION );
-		Utils\delete_transient( self::BACKOFF_TRANSIENT );
 	}
 
 	/**
@@ -363,18 +455,30 @@ class Upgrades {
 	}
 
 	/**
-	 * After an index mapping is put (a sync with `--setup`, for example), run the routines
-	 * again on the next admin request, to check whether the actions they asked for are done.
+	 * After an index mapping is put (a sync with `--setup`, for example), run the routines that
+	 * needed someone's action again on the next admin request, to check whether it is done.
+	 * Only those routines run: the others may depend on the data they found when they ran.
 	 *
 	 * @since 2.6.0
 	 */
 	public function recheck_actions() {
-		if ( ! Utils\get_option( self::ACTIONS_OPTION, [] ) ) {
+		$actions = (array) Utils\get_option( self::ACTIONS_OPTION, [] );
+
+		if ( ! $actions ) {
 			return;
 		}
 
+		$routines = array_map(
+			function ( $action ) {
+				return ( $action['version'] ?? '' ) . ':' . ( $action['routine'] ?? '' );
+			},
+			$actions
+		);
+
+		$routines = array_merge( (array) Utils\get_option( self::RECHECK_OPTION, [] ), $routines );
+
+		Utils\update_option( self::RECHECK_OPTION, array_values( array_unique( $routines ) ) );
 		Utils\delete_option( self::ACTIONS_OPTION );
-		Utils\delete_option( self::VERSION_OPTION );
 	}
 
 	/**
@@ -444,6 +548,66 @@ class Upgrades {
 		];
 
 		return $notices;
+	}
+
+	/**
+	 * Early routine: keep Places API (Legacy) for the address search of sites that already have
+	 * a Google Maps API key, active feature or not, as the key may not allow Places API (New).
+	 * Sites without a key get nothing, and use Places API (New).
+	 *
+	 * Only on the update to 2.6.0 (or a new install): run again later (with `--force` or
+	 * `--routine`), it would also move sites that added their key after the update.
+	 *
+	 * @since 2.6.0
+	 * @param bool $dry_run Whether this is a dry run.
+	 * @return array
+	 */
+	public function upgrade_geo_location_integration( bool $dry_run ): array {
+		$early_version = $this->get_stored_version( true );
+
+		if ( $early_version && version_compare( $early_version, '2.6.0', '>=' ) ) {
+			return [
+				'status'  => self::SKIPPED,
+				'message' => __( 'Only runs on the update to 2.6.0.', 'elasticpress-labs' ),
+			];
+		}
+
+		$feature = Features::factory()->get_registered_feature( 'geo_location' );
+
+		if ( ! $feature instanceof Feature\GeoLocation ) {
+			return [
+				'status'  => self::SKIPPED,
+				'message' => __( 'Geo Location is not registered.', 'elasticpress-labs' ),
+			];
+		}
+
+		if ( empty( $feature->get_setting( 'google_maps_api_key' ) ) ) {
+			return [
+				'status'  => self::SKIPPED,
+				'message' => __( 'No Google Maps API key: Geo Location uses Places API (New).', 'elasticpress-labs' ),
+			];
+		}
+
+		if ( $feature->has_places_api_setting() ) {
+			return [
+				'status'  => self::SKIPPED,
+				'message' => __( 'The Geo Location Places API is already selected.', 'elasticpress-labs' ),
+			];
+		}
+
+		if ( $dry_run ) {
+			return [
+				'status'  => self::PENDING,
+				'message' => __( 'Would keep Places API (Legacy) for the Geo Location address search.', 'elasticpress-labs' ),
+			];
+		}
+
+		$feature->set_places_api( Feature\GeoLocation::PLACES_API_LEGACY );
+
+		return [
+			'status'  => self::APPLIED,
+			'message' => __( 'Kept Places API (Legacy) for the Geo Location address search.', 'elasticpress-labs' ),
+		];
 	}
 
 	/**
