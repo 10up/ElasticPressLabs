@@ -101,57 +101,32 @@ class Injection_Defense_Gate extends Base_Gate {
 	 */
 	public function run( array $context ): Gate_Result {
 		$passages = is_array( $context['passages'] ?? null ) ? $context['passages'] : [];
-		$detector = new Injection();
-		$clean    = [];
-		$touched  = false;
-
-		foreach ( $passages as $passage ) {
-			if ( ! is_array( $passage ) ) {
-				continue;
+		$cleaned  = ( new Injection() )->clean_passages(
+			$passages,
+			static function ( array $removed, array $passage ) use ( $context ) {
+				/**
+				 * Fires when instruction-shaped text is removed from a passage before the model
+				 * reads it.
+				 *
+				 * @since 2.6.0
+				 * @hook ep_chat_injection_stripped
+				 * @param {string[]} $removed The removed sentences / lines.
+				 * @param {array}    $passage The passage as retrieved.
+				 * @param {array}    $context Pipeline context.
+				 */
+				do_action( 'ep_chat_injection_stripped', $removed, $passage, $context );
 			}
+		);
 
-			$title   = $detector->strip( (string) ( $passage['title'] ?? '' ) );
-			$excerpt = $detector->strip( (string) ( $passage['excerpt'] ?? '' ) );
-			$removed = array_merge( $title['removed'], $excerpt['removed'] );
-
-			if ( ! $removed ) {
-				$clean[] = $passage;
-				continue;
-			}
-
-			$touched = true;
-
-			/**
-			 * Fires when instruction-shaped text is removed from a passage before the model
-			 * reads it.
-			 *
-			 * @since 2.6.0
-			 * @hook ep_chat_injection_stripped
-			 * @param {string[]} $removed The removed sentences / lines.
-			 * @param {array}    $passage The passage as retrieved.
-			 * @param {array}    $context Pipeline context.
-			 */
-			do_action( 'ep_chat_injection_stripped', $removed, $passage, $context );
-
-			// A passage left with nothing to read is dropped.
-			if ( '' === trim( $excerpt['text'] ) ) {
-				continue;
-			}
-
-			$passage['title']   = $title['text'];
-			$passage['excerpt'] = $excerpt['text'];
-			$clean[]            = $passage;
-		}
-
-		if ( ! $touched ) {
+		if ( ! $cleaned['touched'] ) {
 			return Gate_Result::pass();
 		}
 
-		if ( ! $clean ) {
+		if ( ! $cleaned['passages'] ) {
 			return $this->refuse( self::REASON, [ 'passages' => [] ] );
 		}
 
-		return Gate_Result::modify( [ 'passages' => $clean ] );
+		return Gate_Result::modify( [ 'passages' => $cleaned['passages'] ] );
 	}
 
 	/**

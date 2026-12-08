@@ -147,6 +147,55 @@ class Injection {
 	}
 
 	/**
+	 * Passages without instruction-shaped text: the title and excerpt of each are stripped, and a
+	 * passage left with no excerpt is dropped.
+	 *
+	 * @param array         $passages   Passages (`title`, `excerpt`).
+	 * @param callable|null $on_removed Called for each passage that had text removed, with the
+	 *                                  removed text (`string[]`) and the passage as it was.
+	 * @return array{passages: array, touched: bool} The cleaned passages, and whether any changed.
+	 */
+	public function clean_passages( array $passages, ?callable $on_removed = null ): array {
+		$clean   = [];
+		$touched = false;
+
+		foreach ( $passages as $passage ) {
+			if ( ! is_array( $passage ) ) {
+				continue;
+			}
+
+			$title   = $this->strip( (string) ( $passage['title'] ?? '' ) );
+			$excerpt = $this->strip( (string) ( $passage['excerpt'] ?? '' ) );
+			$removed = array_merge( $title['removed'], $excerpt['removed'] );
+
+			if ( ! $removed ) {
+				$clean[] = $passage;
+				continue;
+			}
+
+			$touched = true;
+
+			if ( $on_removed ) {
+				$on_removed( $removed, $passage );
+			}
+
+			// A passage left with nothing to read is dropped.
+			if ( '' === trim( $excerpt['text'] ) ) {
+				continue;
+			}
+
+			$passage['title']   = $title['text'];
+			$passage['excerpt'] = $excerpt['text'];
+			$clean[]            = $passage;
+		}
+
+		return [
+			'passages' => $clean,
+			'touched'  => $touched,
+		];
+	}
+
+	/**
 	 * Whether a text has instruction-shaped content.
 	 *
 	 * @param string $text Text.
