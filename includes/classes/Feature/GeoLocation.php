@@ -178,6 +178,7 @@ class GeoLocation extends Feature {
 
 		// How we conditionally change queries to sort (and filter) on distances
 		add_action( 'pre_get_posts', [ $this, 'maybe_orderby_geo_distance' ] );
+		add_filter( 'ep_allowed_request_orderby', [ $this, 'allow_geo_distance_request_orderby' ] );
 
 		// How we conditionally include the JS to ask for user coordinates
 		add_action( 'wp_footer', [ $this, 'maybe_ask_user_coordinates' ], 19 );
@@ -737,6 +738,21 @@ JS;
 		if ( empty( $query->get( 'geo_distance' ) ) ) {
 			$query->set( 'geo_distance', [ 'geo_point.location' => $user_coordinates ] );
 		}
+	}
+
+	/**
+	 * Let visitors sort by distance through the URL (`?orderby=geo_distance`). Since 5.3.7,
+	 * ElasticPress removes the `orderby` values from the URL that are not in its list.
+	 *
+	 * @since 2.6.0
+	 * @param array $allowed Allowed `orderby` values.
+	 * @return array
+	 */
+	public function allow_geo_distance_request_orderby( $allowed ): array {
+		$allowed   = (array) $allowed;
+		$allowed[] = 'geo_distance';
+
+		return $allowed;
 	}
 
 	/**
