@@ -66,6 +66,8 @@ __Changed:__
 * [Vector Embeddings] The embedded text keeps tables (as Markdown), headings, and the separation between elements, decodes HTML entities instead of removing them, and leaves out scripts and styles. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Vector Embeddings] The `ep_embeddings_is_embeddable` filter receives the computed value instead of `null`, and a callback that returns `null` now leaves the post out. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Semantic Search] Post search results no longer include the Vector Embeddings chunks in `_source`. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
+* [Geo Location] The address autocomplete uses Google Places API (New). Sites that already have a Google Maps API key keep Places API (Legacy) until they test their key and switch in the Geo Location settings. Props [@Sidsector9](https://github.com/Sidsector9) and [@felipeelia](https://github.com/felipeelia).
+* [Vector Embeddings] The settings page requires the ElasticPress capability (`vector_embeddings` context of `ep_capability`) instead of `manage_options`, the same as the REST route that saves its settings. Props [@felipeelia](https://github.com/felipeelia).
 
 __Fixed:__
 
@@ -75,6 +77,13 @@ __Fixed:__
 * [Vector Embeddings] Memory use during a sync of posts with blocks that use the Interactivity API. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Vector Embeddings] Array meta values were embedded as the word "Array". Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Vector Embeddings] Shortcodes in meta values ran when a post was indexed. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
+* [Vector Embeddings] The Status Report showed raw HTML instead of post links with ElasticPress 5.3.7 and later. Props [@felipeelia](https://github.com/felipeelia).
+* [Geo Location] Sorting by distance with `?orderby=geo_distance` did not work with ElasticPress 5.3.7. Props [@felipeelia](https://github.com/felipeelia).
+* [Geo Location] The page reloaded on every load when the browser did not store the location cookie. Props [@felipeelia](https://github.com/felipeelia).
+* [Meta Key Pattern] Syncs were slowed down, and the search weighting fields were not refreshed. Props [@felipeelia](https://github.com/felipeelia).
+* [Search Templates] The template field was not disabled while a template loaded. Props [@felipeelia](https://github.com/felipeelia).
+* [Co-Authors Plus] `false` was added to the synced taxonomies when the `author` taxonomy was not registered. Props [@felipeelia](https://github.com/felipeelia).
+* [Users] PHP warning when the `ep_wp_query_search_cached_users` filter returned users. Props [@felipeelia](https://github.com/felipeelia).
 * Requests to AI services stayed in memory for the whole process, for the query log, even when query logging was off. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 
 __Security:__
@@ -90,6 +99,7 @@ __Developer:__
 * [Vector Embeddings] New `ep_embeddings_tables_as_markdown`, `ep_embeddings_inline_tags`, `ep_embeddings_chunking_strategy`, `ep_embeddings_chunk_context`, `ep_embeddings_store_chunk_text`, and `ep_embeddings_reuse_group_size` filters, and a second argument for `ep_embeddings_chunk`. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Semantic Search] New `ep_semantic_search_matched_chunks` and `ep_semantic_search_matched_chunk_types` filters. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Search Algorithm] Search algorithms with a public `$hidden` property set to `true` stay registered but are not offered on the Search Algorithm feature, and the new `ep_labs_search_algorithm_hidden` filter hides or shows one. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
+* [Geo Location] New `epLabs.GeoLocation.cookieNotStored` JavaScript action. Props [@felipeelia](https://github.com/felipeelia).
 * New `ep_labs_connection_test_url_allowed` and `ep_labs_connection_test_interval` filters. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * The e2e setup builds ElasticPress with the Node version in its `.nvmrc`. Props [@felipeelia](https://github.com/felipeelia).
 * The e2e WP-CLI wrapper no longer loads the wp-env config, and calls api.wordpress.org, on every command. Props [@felipeelia](https://github.com/felipeelia).
