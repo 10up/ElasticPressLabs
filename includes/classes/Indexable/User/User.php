@@ -386,9 +386,7 @@ class User extends Indexable {
 			 * @since 2.1.0
 			 * @return  {boolean}
 			 */
-			$remove_wildcards = apply_filters( 'ep_user_search_remove_wildcards', true, $query, $query_vars );
-
-			if ( $remove_wildcards ) {
+			if ( apply_filters( 'ep_user_search_remove_wildcards', true, $query, $query_vars ) ) {
 				$query_vars['search'] = trim( $query_vars['search'], '*' );
 			}
 
@@ -466,21 +464,10 @@ class User extends Indexable {
 			 */
 			$prepared_search_fields = apply_filters( 'ep_user_search_fields', $prepared_search_fields, $query_vars );
 
+			add_filter( 'ep_user_formatted_args_query', [ $this, 'require_all_url_search_terms' ], 5, 3 );
+
 			$search_algorithm        = $this->get_search_algorithm( $query_vars['search'], $prepared_search_fields, $query_vars );
 			$formatted_args['query'] = $search_algorithm->get_query( 'user', $query_vars['search'], $prepared_search_fields, $query_vars );
-
-			$url_search = trim( $query_vars['search'] );
-
-			if ( $remove_wildcards ) {
-				$url_search = trim( $url_search, '*' );
-			}
-
-			$is_full_url = 1 === preg_match( '~^https?://\S+$~i', $url_search );
-			$is_default  = 'default' === $search_algorithm->get_slug();
-
-			if ( $is_full_url && $is_default ) {
-				$formatted_args['query'] = $this->require_url_search_terms( $formatted_args['query'], $query_vars['search'], $prepared_search_fields );
-			}
 		} else {
 			$formatted_args['query']['match_all'] = [
 				'boost' => 1,
@@ -532,35 +519,55 @@ class User extends Indexable {
 	}
 
 	/**
-	 * Require all terms for a full HTTP(S) URL search.
+	 * Require all terms of a URL or domain search to match.
 	 *
-	 * Keep the existing fields, text analysis, and scoring structure. Explicit
-	 * matching/scoring policies and customized field/query shapes are left alone.
+	 * The analyzer splits `https://example.com/docs` into the terms `https`, `example.com`, and `docs`.
+	 * With the default `or` operator, any user whose website shares only `https` or `docs`
+	 * would match. Requiring all terms keeps fuzziness and scoring, but drops those users.
 	 *
-	 * @param array  $query         Search query.
-	 * @param string $search        Search text.
-	 * @param array  $search_fields Prepared search fields.
+	 * Runs early on `ep_user_formatted_args_query`, so later callbacks can still change it.
+	 *
+	 * @since 2.6.0
+	 * @param array  $query       Elasticsearch query
+	 * @param array  $query_vars  Query variables
+	 * @param string $search_text Search text
 	 * @return array
 	 */
-	protected function require_url_search_terms( array $query, string $search, array $search_fields ): array {
-		foreach ( $query['bool']['should'] ?? [] as $key => $clause ) {
-			$match             = $clause['multi_match'] ?? [];
-			$has_search_fields = ( $match['fields'] ?? [] ) === $search_fields;
-			$has_search_text   = ( $match['query'] ?? '' ) === $search;
-			$has_custom_policy = array_key_exists( 'operator', $match )
-				|| array_key_exists( 'type', $match )
-				|| array_key_exists( 'minimum_should_match', $match )
-				|| array_key_exists( 'tie_breaker', $match );
-			$is_optional_match = isset( $match['fuzziness'] ) && ! $has_custom_policy;
+	public function require_all_url_search_terms( $query, $query_vars, $search_text ) {
+		if ( ! $this->is_url_search( (string) $search_text ) || empty( $query['bool']['should'] ) || ! is_array( $query['bool']['should'] ) ) {
+			return $query;
+		}
 
-			if ( ! $has_search_fields || ! $has_search_text || ! $is_optional_match ) {
+		foreach ( $query['bool']['should'] as &$clause ) {
+			if ( ! isset( $clause['multi_match'] ) || isset( $clause['multi_match']['operator'] ) ) {
 				continue;
 			}
 
-			$query['bool']['should'][ $key ]['multi_match']['operator'] = 'and';
+			if ( in_array( $clause['multi_match']['type'] ?? '', [ 'phrase', 'phrase_prefix' ], true ) ) {
+				continue;
+			}
+
+			$clause['multi_match']['operator'] = 'and';
 		}
+		unset( $clause );
 
 		return $query;
+	}
+
+	/**
+	 * Whether a search looks like a URL or a domain.
+	 *
+	 * Matches `http(s)://` URLs and bare hosts like `example.com` or `www.example.com/path`.
+	 * Whitespace and `*` around the search are ignored.
+	 *
+	 * @since 2.6.0
+	 * @param string $search_text Search text
+	 * @return bool
+	 */
+	protected function is_url_search( string $search_text ): bool {
+		$search_text = trim( $search_text, " \t\n\r\0\x0B*" );
+
+		return 1 === preg_match( '~^(?:https?://\S+|(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:[:/?#]\S*)?)$~iu', $search_text );
 	}
 
 	/**
