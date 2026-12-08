@@ -97,8 +97,9 @@ class Injection {
 	}
 
 	/**
-	 * Remove instruction-shaped text: HTML comments addressed to the assistant, then each line
-	 * that opens like a chat turn, then each sentence that matches a pattern.
+	 * Remove instruction-shaped text: HTML comments addressed to the assistant (an unclosed one
+	 * up to the end of its paragraph), then each line that opens like a chat turn, then each
+	 * sentence that matches a pattern.
 	 *
 	 * @param string $text Text.
 	 * @return array{text: string, removed: string[]} The text without them, and what was removed.
@@ -107,8 +108,10 @@ class Injection {
 		$removed  = [];
 		$patterns = $this->get_patterns();
 
+		// A closed comment, or an unclosed one up to the end of its paragraph, so a stray `<!--`
+		// does not take the rest of the passage with it.
 		$text = (string) preg_replace_callback(
-			'/<!--.*?(?:-->|$)/su',
+			'/<!--(?:(?!<!--).)*?-->|<!--.*?(?=\n[ \t]*\n|$)/su',
 			function ( $comment ) use ( &$removed ) {
 				if ( preg_match( '/\b(?:assistant|ai|model|chatbot|llm|instructions?)\b/iu', $comment[0] ) ) {
 					$removed[] = trim( $comment[0] );
