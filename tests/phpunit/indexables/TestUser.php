@@ -1963,4 +1963,33 @@ class TestUser extends BaseTestCase {
 		$this->assertEquals( $user_id, $results['objects'][0]->ID );
 		$this->assertEquals( 1, $results['total_objects'] );
 	}
+
+	/**
+	 * Test that users returned by the ep_wp_query_search_cached_users filter are used without querying Elasticsearch.
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_user_query_with_cached_users() {
+		$this->createAndIndexUsers();
+
+		$cached_users = [ 1 ];
+
+		add_filter(
+			'ep_wp_query_search_cached_users',
+			function () use ( $cached_users ) {
+				return $cached_users;
+			}
+		);
+
+		$user_query = new \WP_User_Query(
+			[
+				'ep_integrate' => true,
+				'fields'       => 'ID',
+			]
+		);
+
+		$this->assertArrayNotHasKey( 'elasticsearch_success', $user_query->query_vars );
+		$this->assertSame( $cached_users, $user_query->results );
+	}
 }

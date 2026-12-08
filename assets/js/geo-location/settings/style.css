@@ -1,0 +1,26 @@
+/* Places API field of Geo Location on the ElasticPress features screen. */
+
+.ep-labs-geo-places-api__test {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+	margin-top: 12px;
+}
+
+.ep-labs-geo-places-api__result {
+
+	&.is-success {
+		color: var(--wp-components-color-success, #007017);
+	}
+
+	&.is-error {
+		color: var(--wp-components-color-error, #cc1818);
+	}
+}
+
+.ep-labs-geo-places-api__help {
+	color: var(--wp-components-color-gray-700, #757575);
+	font-size: 12px;
+	margin: 8px 0 0;
+}

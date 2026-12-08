@@ -71,6 +71,31 @@ class TestChatText extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Braces and escaped quotes inside JSON strings, and stray braces in the text around the
+	 * object, do not break the last JSON object of a reply.
+	 *
+	 * @group chat
+	 */
+	public function test_last_json_object_skips_braces_in_strings() {
+		$this->assertSame(
+			[
+				'supported' => false,
+				'reason'    => 'the post says a } b',
+			],
+			Text::get_last_json_object( '{"supported": false, "reason": "the post says a } b"}' )
+		);
+		$this->assertSame(
+			[ 'prompt' => 'Which {one" do you mean?' ],
+			Text::get_last_json_object( 'A stray { here. {"prompt": "Which {one\\" do you mean?"}' )
+		);
+		$this->assertSame(
+			[ 'b' => '{' ],
+			Text::get_last_json_object( '{"a": "}"} and {"b": "{"}' )
+		);
+		$this->assertNull( Text::get_last_json_object( '{"supported": false' ) );
+	}
+
+	/**
 	 * An answer's statistics, with a list item taking its lead-in line.
 	 *
 	 * @group chat

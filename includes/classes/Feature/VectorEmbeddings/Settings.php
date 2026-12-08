@@ -10,6 +10,7 @@
 
 namespace ElasticPressLabs\Feature\VectorEmbeddings;
 
+use ElasticPress\Utils;
 use ElasticPressLabs\Utils as LabsUtils;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -58,7 +59,7 @@ class Settings {
 			'elasticpress',
 			esc_html__( 'Vector Embeddings', 'elasticpress-labs' ),
 			esc_html__( 'Vector Embeddings', 'elasticpress-labs' ),
-			'manage_options',
+			Utils\get_capability( 'vector_embeddings' ),
 			'elasticpress-vector-embeddings',
 			[ $this, 'render_settings_page' ],
 			15

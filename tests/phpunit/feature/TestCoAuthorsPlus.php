@@ -284,4 +284,41 @@ class TestCoAuthorsPlus extends BaseTestCase {
 
 		$this->assertArrayNotHasKey( 'terms.author.name', $fields );
 	}
+
+	/**
+	 * Test that the author taxonomy is added to the synced taxonomies when it exists.
+	 *
+	 * @since 2.6.0
+	 */
+	public function test_include_author_term_with_author_taxonomy() {
+		$this->assertTrue( taxonomy_exists( 'author' ) );
+
+		$taxonomies = $this->get_feature()->include_author_term( [ get_taxonomy( 'category' ) ] );
+
+		$this->assertCount( 2, $taxonomies );
+		$this->assertSame( 'author', $taxonomies[1]->name );
+	}
+
+	/**
+	 * Test that nothing is added to the synced taxonomies when the author taxonomy does not exist.
+	 *
+	 * @since 2.6.0
+	 */
+	public function test_include_author_term_without_author_taxonomy() {
+		global $wp_taxonomies;
+
+		$author_taxonomy = $wp_taxonomies['author'] ?? null;
+		unset( $wp_taxonomies['author'] );
+
+		try {
+			$taxonomies = $this->get_feature()->include_author_term( [ get_taxonomy( 'category' ) ] );
+		} finally {
+			if ( $author_taxonomy ) {
+				$wp_taxonomies['author'] = $author_taxonomy; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+			}
+		}
+
+		$this->assertCount( 1, $taxonomies );
+		$this->assertSame( 'category', $taxonomies[0]->name );
+	}
 }
