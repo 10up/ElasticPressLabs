@@ -116,4 +116,45 @@ test.describe('AI Search Summary Feature', () => {
 			'Whiskers',
 		);
 	});
+
+	test('Marks the block when its request fails', async ({ page }) => {
+		await maybeEnableFeature('vector_embeddings');
+		await maybeEnableFeature('ai_search_summary');
+
+		// The block in the sidebar, without the AI service: the endpoint is mocked below.
+		await wpCliEval(`
+			delete_transient( 'ep_vector_embeddings_failures' );
+			update_option( 'ep_test_sidebars_widgets', get_option( 'sidebars_widgets' ) );
+			update_option( 'ep_test_widget_block', get_option( 'widget_block' ) );
+			update_option( 'widget_block', [ 9001 => [ 'content' => '<!-- wp:elasticpress-labs/ai-search-summary /-->' ], '_multiwidget' => 1 ] );
+			$sidebars              = get_option( 'sidebars_widgets' );
+			$sidebars['sidebar-1'] = [ 'block-9001' ];
+			update_option( 'sidebars_widgets', $sidebars );
+		`);
+
+		const pageErrors: Error[] = [];
+		page.on('pageerror', (error) => pageErrors.push(error));
+		await page.route('**/elasticpress-labs/v1/ai-search-summary*', (route) =>
+			route.fulfill({
+				status: 500,
+				contentType: 'application/json',
+				body: JSON.stringify({ code: 'internal_server_error', message: 'Error' }),
+			}),
+		);
+
+		try {
+			await page.goto('/?s=what+is+the+name+of+my+cat');
+			await expect(
+				page.locator('.ep-ai-search-summary-generated.ep-ai-search-summary-error'),
+			).toHaveCount(1);
+			expect(pageErrors).toEqual([]);
+		} finally {
+			await wpCliEval(`
+				update_option( 'sidebars_widgets', get_option( 'ep_test_sidebars_widgets' ) );
+				update_option( 'widget_block', get_option( 'ep_test_widget_block' ) );
+				delete_option( 'ep_test_sidebars_widgets' );
+				delete_option( 'ep_test_widget_block' );
+			`);
+		}
+	});
 });

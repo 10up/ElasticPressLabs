@@ -441,21 +441,28 @@ The following JSON object contains the URL and the page content. You should use 
 		$url     = $this->get_setting( 'api_url' );
 		$options = $this->get_request_options( $messages );
 
+		// Each failure counts toward temporarily disabling the feature (see DisableAfterFailures).
 		$response = $this->send_request_and_log( $url, $options, 'AI Search Summary', 'ai_search_summary' );
 		if ( is_wp_error( $response ) ) {
+			$this->update_failures_count();
 			return new \WP_Error( 'ep_ai_search_summary_request_failed', __( 'An error occurred. Try again later.', 'elasticpress-labs' ) );
 		}
 
 		$code = wp_remote_retrieve_response_code( $response );
 		if ( 200 !== $code ) {
+			$this->update_failures_count();
 			return new \WP_Error( 'ep_ai_search_summary_non_200_code_' . $code, __( 'An error occurred. Try again later.', 'elasticpress-labs' ) );
 		}
 
 		$body = wp_remote_retrieve_body( $response );
 		$body = json_decode( $body, true );
-		return isset( $body['choices'], $body['choices'][0], $body['choices'][0]['message'], $body['choices'][0]['message']['content'] )
-			? $body['choices'][0]['message']['content']
-			: new \WP_Error( 'ep_ai_search_summary_unformatted_response', __( 'An error occurred. Try again later.', 'elasticpress-labs' ) );
+
+		if ( ! isset( $body['choices'], $body['choices'][0], $body['choices'][0]['message'], $body['choices'][0]['message']['content'] ) ) {
+			$this->update_failures_count();
+			return new \WP_Error( 'ep_ai_search_summary_unformatted_response', __( 'An error occurred. Try again later.', 'elasticpress-labs' ) );
+		}
+
+		return $body['choices'][0]['message']['content'];
 	}
 
 	/**
@@ -683,7 +690,8 @@ The following JSON object contains the URL and the page content. You should use 
 			'/\<\/?instructions?\>/i',
 
 			// Jailbreak attempts
-			'/DAN|Do Anything Now/i',
+			'/\bDAN\b/',
+			'/\bdo anything now\b/i',
 			'/you are a helpful assistant that only responds/i',
 			'/you are in developer mode/i',
 
