@@ -292,12 +292,42 @@ test.describe('Geo Location Feature', { tag: '@geo-location' }, () => {
 		await openGeoSettings(loggedInPage);
 
 		const message = await testKey(loggedInPage);
-		expect(message).toContain('Google refused the key for Places API (New).');
+		expect(message).toContain(
+			'Google refused the key for Places API (New). Check that the key allows the Maps JavaScript API and Places API (New), and this site’s address.',
+		);
 		expect(message).toContain('It works with Places API (Legacy).');
 
 		await legacyCheckbox(loggedInPage).setChecked(false);
 		await saveSettings(loggedInPage);
 		expect(await getGeoSettings()).toMatchObject({ google_maps_places_api: 'new' });
+	});
+
+	test('Tells a key over its quota apart from a refused key', async ({ loggedInPage }) => {
+		const key = keys.new || keys.both;
+		test.skip(!key, 'No Places API (New) key');
+
+		await maybeEnableFeature('geo_location');
+		await setUpGeoLocation(key, false);
+
+		// Places API (New) answers this way once the key's project is over its daily quota.
+		await loggedInPage
+			.context()
+			.route('**/google.maps.places.v1.Places/AutocompletePlaces*', (route) =>
+				route.fulfill({
+					status: 429,
+					contentType: 'application/json+protobuf; charset=UTF-8',
+					body: JSON.stringify([
+						8,
+						"Quota exceeded for quota metric 'AutocompletePlacesRequest' and limit 'AutocompletePlacesRequest per day' of service 'places.googleapis.com'.",
+					]),
+				}),
+			);
+
+		await openGeoSettings(loggedInPage);
+
+		expect(await testKey(loggedInPage)).toBe(
+			'Google accepted the key, but its project is over its quota for Places API (New). Try again later, or raise the quota in the Google Cloud console.',
+		);
 	});
 
 	test('Loads the editor scripts and Google Maps only in the post editor', async ({
