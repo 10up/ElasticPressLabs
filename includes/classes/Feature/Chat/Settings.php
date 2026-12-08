@@ -357,6 +357,16 @@ class Settings {
 			return null;
 		}
 
+		// Arrays and objects would become "Array" (or fail) when cast below.
+		if ( ! is_scalar( $value ) ) {
+			return new \WP_Error(
+				'ep_chat_invalid_setting',
+				/* translators: %s: setting label */
+				sprintf( esc_html__( '%s has an invalid value.', 'elasticpress-labs' ), esc_html( self::get_label( $key ) ) ),
+				[ 'status' => 400 ]
+			);
+		}
+
 		if ( 'model' === $field['type'] ) {
 			$value = trim( (string) $value );
 

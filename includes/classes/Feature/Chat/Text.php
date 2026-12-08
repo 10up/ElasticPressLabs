@@ -126,36 +126,69 @@ class Text {
 	}
 
 	/**
-	 * The last balanced JSON object in a text (a model reply), decoded.
+	 * The last balanced JSON object in a text (a model reply), decoded. Braces inside JSON
+	 * strings do not count, and text around the objects is skipped.
 	 *
 	 * @param string $text Text.
 	 * @return array|null
 	 */
 	public static function get_last_json_object( string $text ): ?array {
-		$end = strrpos( $text, '}' );
+		$last   = null;
+		$offset = 0;
 
-		while ( false !== $end ) {
-			$depth = 0;
+		while ( false !== ( $start = strpos( $text, '{', $offset ) ) ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
+			$end = self::find_json_object_end( $text, $start );
 
-			for ( $start = $end; $start >= 0; $start-- ) {
-				if ( '}' === $text[ $start ] ) {
-					++$depth;
-				} elseif ( '{' === $text[ $start ] ) {
-					--$depth;
-				}
+			if ( null !== $end ) {
+				$data = json_decode( substr( $text, $start, $end - $start + 1 ), true );
 
-				if ( 0 === $depth ) {
-					$data = json_decode( substr( $text, $start, $end - $start + 1 ), true );
-
-					if ( is_array( $data ) ) {
-						return $data;
-					}
-
-					break;
+				if ( is_array( $data ) ) {
+					$last   = $data;
+					$offset = $end + 1;
+					continue;
 				}
 			}
 
-			$end = $end > 0 ? strrpos( $text, '}', $end - strlen( $text ) - 1 ) : false;
+			// Not an object (or prose with a brace): try the next brace.
+			$offset = $start + 1;
+		}
+
+		return $last;
+	}
+
+	/**
+	 * Position of the brace that closes the object opened at `$start`, skipping JSON strings.
+	 *
+	 * @since 2.6.0
+	 * @param string $text  Text.
+	 * @param int    $start Position of the opening brace.
+	 * @return int|null Null when the object is never closed.
+	 */
+	protected static function find_json_object_end( string $text, int $start ): ?int {
+		$depth     = 0;
+		$in_string = false;
+		$length    = strlen( $text );
+
+		for ( $i = $start; $i < $length; $i++ ) {
+			$char = $text[ $i ];
+
+			if ( $in_string ) {
+				if ( '\\' === $char ) {
+					++$i;
+				} elseif ( '"' === $char ) {
+					$in_string = false;
+				}
+
+				continue;
+			}
+
+			if ( '"' === $char ) {
+				$in_string = true;
+			} elseif ( '{' === $char ) {
+				++$depth;
+			} elseif ( '}' === $char && 0 === --$depth ) {
+				return $i;
+			}
 		}
 
 		return null;

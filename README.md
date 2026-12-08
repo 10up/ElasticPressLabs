@@ -51,6 +51,15 @@ List meta keys containing a path or a URL, and ElasticPress will index the conte
 
 Allow users to search for posts based on their location. Optionally, set a Google Maps API key and easily store coordinates related to your content.
 
+The Google Maps API key is sent to the browser of everyone who can edit posts, so restrict it in the Google Cloud console:
+
+* *API restrictions:* Maps JavaScript API and Places API (New), or Places API if the site still uses the legacy integration.
+* *Application restrictions:* your site's address as HTTP referrer (website).
+
+Google does not accept keys restricted by HTTP referrer in the Geocoding API web service. If your code calls `GeoLocation::get_coordinates()`, which makes that request from the server, the key needs the Geocoding API enabled and cannot have an HTTP referrer restriction.
+
+The address, latitude, and longitude are stored in the `ep_address`, `ep_latitude`, and `ep_longitude` post meta fields. These fields are available in the REST API, so they are public for any published post, even if your theme does not display them.
+
 ### Meta Key Pattern
 
 Allow and deny meta fields from being indexed using regular expressions.

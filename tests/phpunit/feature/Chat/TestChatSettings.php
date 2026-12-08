@@ -634,6 +634,59 @@ class TestChatSettings extends BaseTestCase {
 	}
 
 	/**
+	 * Arrays and objects are refused for every setting type, so they are never stored as "Array".
+	 *
+	 * @group chat
+	 */
+	public function test_sanitize_refuses_non_scalar_values() {
+		foreach ( [ 'answer_instructions', 'answer_model', 'retrieve_count', 'rerank_floor', 'summary_enabled', 'search_fallback' ] as $key ) {
+			foreach ( [ [ 'text' ], [], new \stdClass() ] as $value ) {
+				$error = Settings::sanitize( $key, $value );
+
+				$this->assertWPError( $error, $key );
+				$this->assertSame( 'ep_chat_invalid_setting', $error->get_error_code(), $key );
+				$this->assertSame( 400, $error->get_error_data()['status'], $key );
+			}
+		}
+
+		$feature = Features::factory()->get_registered_feature( 'chat' );
+
+		$this->assertWPError( $feature->sanitize_settings_callback( [ 'answer_instructions' => [ 'text' ] ] ) );
+	}
+
+	/**
+	 * REST refuses an array for a bot override with 400 and keeps the saved value.
+	 *
+	 * @group chat
+	 * @group rest
+	 */
+	public function test_rest_bot_overrides_refuse_arrays() {
+		foreach ( Features::factory()->registered_features as $feature ) {
+			if ( method_exists( $feature, 'set_i18n_strings' ) ) {
+				$feature->set_i18n_strings();
+			}
+		}
+
+		add_action( 'rest_api_init', [ new \ElasticPressLabs\REST\ChatBots( $this->bots ), 'register_routes' ] );
+
+		global $wp_rest_server;
+
+		$wp_rest_server = new \WP_REST_Server();
+		do_action( 'rest_api_init', $wp_rest_server );
+
+		$bot_id  = $this->bots->create( 'Bot', Bots::MODE_SYNC, [ 'answer_instructions' => 'Be brief.' ] );
+		$request = new \WP_REST_Request( 'PUT', '/elasticpress-labs/v1/chat-bots/' . $bot_id );
+		$request->set_param( 'name', 'Bot' );
+		$request->set_param( 'answer_instructions', [ 'Be long.' ] );
+
+		$response = rest_do_request( $request );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'ep_chat_invalid_setting', $response->get_data()['code'] );
+		$this->assertSame( 'Be brief.', $this->bots->get( $bot_id )['answer_instructions'] );
+	}
+
+	/**
 	 * The stored payload says which models answered and checked, also when the checked answer
 	 * is declined.
 	 *

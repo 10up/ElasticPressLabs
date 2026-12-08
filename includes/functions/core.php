@@ -226,6 +226,11 @@ function maybe_load_features() {
 	\ElasticPress\Features::factory()->register_feature( $chat );
 	$chat->setup_settings_screen();
 
+	$geo_location = \ElasticPress\Features::factory()->get_registered_feature( 'geo_location' );
+	if ( $geo_location instanceof \ElasticPressLabs\Feature\GeoLocation ) {
+		$geo_location->setup_settings_screen();
+	}
+
 	$upgrades = new \ElasticPressLabs\Upgrades();
 	$upgrades->setup();
 

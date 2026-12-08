@@ -131,9 +131,9 @@ class QueryIntegration {
 			} else {
 				$new_users = $this->format_hits_as_users( $ep_query['documents'] );
 			}
-		}
 
-		$query->total_users = is_array( $ep_query['found_documents'] ) ? $ep_query['found_documents']['value'] : $ep_query['found_documents']; // 7.0+ have this as an array rather than int;
+			$query->total_users = is_array( $ep_query['found_documents'] ) ? $ep_query['found_documents']['value'] : $ep_query['found_documents']; // 7.0+ have this as an array rather than int;
+		}
 
 		return $new_users;
 	}
