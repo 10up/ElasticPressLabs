@@ -541,4 +541,60 @@ test.describe('Geo Location Feature', { tag: '@geo-location' }, () => {
 
 		await deactivatePlugin(loggedInPage, 'geo-location-js-action', 'wpCli');
 	});
+
+	test('Does not reload forever when the browser does not store the coordinates cookie', async ({
+		loggedInPage,
+	}) => {
+		await maybeEnableFeature('geo_location');
+
+		await loggedInPage.addInitScript(() => {
+			Object.defineProperty(window.navigator, 'geolocation', {
+				value: {
+					getCurrentPosition: (success: any) => {
+						success({ coords: { latitude: 40.712776, longitude: -74.005974 } });
+					},
+				},
+				writable: true,
+			});
+
+			// Act like a browser that blocks the cookie.
+			const cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie')!;
+			Object.defineProperty(document, 'cookie', {
+				configurable: true,
+				get: () => cookie.get!.call(document),
+				set: (value: string) => {
+					if (!value.startsWith('ep_coordinates=')) {
+						cookie.set!.call(document, value);
+					}
+				},
+			});
+
+			// Added before the Geo Location script's own listener on `document`, so it runs first.
+			document.addEventListener('DOMContentLoaded', () => {
+				(window as any).wp.hooks.addAction(
+					'epLabs.GeoLocation.cookieNotStored',
+					'ep-test',
+					(coords: any) => {
+						(window as any).epTestCookieNotStored = coords;
+					},
+				);
+			});
+		});
+
+		let loads = 0;
+		loggedInPage.on('load', () => {
+			loads += 1;
+		});
+
+		await loggedInPage.goto('/?s=test&orderby=geo_distance');
+
+		const coords = await loggedInPage.waitForFunction(
+			() => (window as any).epTestCookieNotStored,
+			null,
+			{ timeout: 10000 },
+		);
+
+		expect(await coords.evaluate((value: any) => value.latitude)).toBe(40.712776);
+		expect(loads).toBe(1);
+	});
 });
