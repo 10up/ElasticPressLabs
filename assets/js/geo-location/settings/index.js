@@ -46,10 +46,22 @@ const describeFailure = (result, apiName) => {
 		);
 	}
 
+	// Places API (New) answers 8 (resource exhausted) when the key's project is out of quota.
+	if (result.code === '8') {
+		return sprintf(
+			/* translators: %s: Google API name, like Places API (New) */
+			__(
+				'Google accepted the key, but its project is over its quota for %s. Try again later, or raise the quota in the Google Cloud console.',
+				'elasticpress-labs',
+			),
+			apiName,
+		);
+	}
+
 	return sprintf(
-		/* translators: %s: Google API name, like Places API (New) */
+		/* translators: %1$s: Google API name, like Places API (New) */
 		__(
-			'Google refused the key for %s. Check that the key allows the Maps JavaScript API and %s, and this site’s address.',
+			'Google refused the key for %1$s. Check that the key allows the Maps JavaScript API and %1$s, and this site’s address.',
 			'elasticpress-labs',
 		),
 		apiName,
