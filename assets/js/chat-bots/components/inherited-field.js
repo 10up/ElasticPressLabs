@@ -15,6 +15,11 @@ import { __, sprintf } from '@wordpress/i18n';
 /**
  * Internal dependencies.
  */
+import {
+	isModelUnavailable,
+	ModelUnavailableMessage,
+	withCurrentModel,
+} from '../../chat-shared/model-availability';
 import { answering } from '../config';
 import FieldHelp from './field-help';
 
@@ -53,23 +58,32 @@ const Input = ({ fieldKey, field, value, onChange, helpId }) => {
 	const common = { label: field.label, hideLabelFromVision: true, __nextHasNoMarginBottom: true };
 
 	if (field.type === 'model') {
-		const options = [...answering.models];
+		const isUnavailable = isModelUnavailable(value, answering.models, answering.modelErrors);
 
 		// A saved model the providers no longer list stays visible, so it can be cleared.
-		if (value && !options.some((option) => option.value === value)) {
-			options.push({ value, label: value });
-		}
+		const options = withCurrentModel([...answering.models], value, isUnavailable);
 
 		return (
-			<ComboboxControl
-				{...common}
-				allowReset
-				onChange={(next) => onChange(next ?? '')}
-				options={options}
-				placeholder={__('Pick a model', 'elasticpress-labs')}
-				value={value}
-				__next40pxDefaultSize
-			/>
+			<>
+				<ComboboxControl
+					{...common}
+					allowReset
+					className={`ep-chat-model-control${isUnavailable ? ' is-unavailable' : ''}`}
+					onChange={(next) => onChange(next ?? '')}
+					options={options}
+					placeholder={__('Pick a model', 'elasticpress-labs')}
+					value={value}
+					__next40pxDefaultSize
+				/>
+				{isUnavailable ? (
+					<ModelUnavailableMessage
+						message={__(
+							'The AI providers no longer offer this model. Choose another one, or clear the field, to save the chat bot.',
+							'elasticpress-labs',
+						)}
+					/>
+				) : null}
+			</>
 		);
 	}
 

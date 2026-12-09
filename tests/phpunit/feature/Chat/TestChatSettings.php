@@ -12,6 +12,7 @@ use ElasticPress\FeatureRequirementsStatus;
 use ElasticPress\Features;
 use ElasticPress\Utils;
 use ElasticPressLabs\Feature\Chat\Bots;
+use ElasticPressLabs\Feature\Chat\Chat;
 use ElasticPressLabs\Feature\Chat\Client;
 use ElasticPressLabs\Feature\Chat\Gates\Claim_Verifier_Gate;
 use ElasticPressLabs\Feature\Chat\Jobs\Admission;
@@ -335,7 +336,9 @@ class TestChatSettings extends BaseTestCase {
 
 		$this->assertSame( 'Set up', $feature->get_field_group_map()['chat_rerank']['badge'] );
 
-		$this->assertSame( 'combobox', $by_key['answer_model']['type'] );
+		$this->assertSame( Chat::MODEL_FIELD_TYPE, $by_key['answer_model']['type'] );
+		$this->assertSame( Chat::MODELS_REFRESH_FIELD_TYPE, $by_key['models_refresh']['type'] );
+		$this->assertSame( 'chat_models', $by_key['models_refresh']['field_group_slug'] );
 		$this->assertContains(
 			[
 				'value' => 'fixture-ai::fixture-large',
@@ -367,6 +370,166 @@ class TestChatSettings extends BaseTestCase {
 
 		Models::reset();
 		$this->assertFalse( get_transient( Models::TRANSIENT ) );
+	}
+
+	/**
+	 * The list is kept for 12 hours, or 5 minutes when a provider failed. reset() also drops the
+	 * list each provider keeps in the AI client.
+	 *
+	 * @group chat
+	 */
+	public function test_model_list_ttl_and_reset() {
+		$this->use_fixture_models();
+
+		Models::get_list();
+		$timeout = (int) get_option( '_transient_timeout_' . Models::TRANSIENT );
+		$this->assertEqualsWithDelta( time() + 12 * HOUR_IN_SECONDS, $timeout, 5 );
+
+		FixtureAiProvider::$invalidations = 0;
+		Models::reset();
+		$this->assertFalse( get_transient( Models::TRANSIENT ) );
+		$this->assertSame( 1, FixtureAiProvider::$invalidations );
+
+		add_filter(
+			'ep_chat_models',
+			static function ( $models_list ) {
+				$models_list['models'][] = [
+					'value'    => 'fixture-ai::fixture-new',
+					'label'    => 'Fixture AI – fixture-new',
+					'provider' => 'fixture-ai',
+					'model'    => 'fixture-new',
+				];
+
+				return $models_list;
+			}
+		);
+
+		$this->assertContains( 'fixture-ai::fixture-new', wp_list_pluck( Models::refresh()['models'], 'value' ) );
+	}
+
+	/**
+	 * Any REST request registers the ElasticPress features route, which builds every settings
+	 * schema: that does not ask the providers. Reading the schema afterwards (the features screen,
+	 * the features route's reply) builds it again with the models.
+	 *
+	 * @group chat
+	 */
+	public function test_rest_route_registration_does_not_load_models() {
+		global $wp_rest_server;
+
+		$this->use_fixture_models();
+
+		$feature = Features::factory()->get_registered_feature( 'chat' );
+		$feature->reset_settings_schema();
+		Models::reset();
+
+		$wp_rest_server = new \WP_REST_Server();
+		do_action( 'rest_api_init', $wp_rest_server );
+
+		$this->assertFalse( get_transient( Models::TRANSIENT ) );
+		$this->assertFalse( Models::is_cached() );
+
+		$by_key = array_column( $feature->get_settings_schema(), 'options', 'key' );
+
+		$this->assertContains( 'fixture-ai::fixture-small', wp_list_pluck( $by_key['answer_model'], 'value' ) );
+		$this->assertIsArray( get_transient( Models::TRANSIENT ) );
+
+		$wp_rest_server = null;
+	}
+
+	/**
+	 * A schema built while the list is cached keeps it, even during `rest_api_init`.
+	 *
+	 * @group chat
+	 */
+	public function test_rest_route_registration_uses_a_cached_list() {
+		global $wp_rest_server;
+
+		$this->use_fixture_models();
+		Models::get_list();
+
+		$feature = Features::factory()->get_registered_feature( 'chat' );
+		$feature->reset_settings_schema();
+
+		$wp_rest_server = new \WP_REST_Server();
+		do_action( 'rest_api_init', $wp_rest_server );
+
+		$by_key = array_column( $feature->get_settings_schema(), 'options', 'key' );
+
+		$this->assertContains( 'fixture-ai::fixture-large', wp_list_pluck( $by_key['answer_model'], 'value' ) );
+
+		$wp_rest_server = null;
+	}
+
+	/**
+	 * Adding, changing, or removing an AI connector's credentials drops the list.
+	 *
+	 * @group chat
+	 */
+	public function test_connector_credentials_reset_the_list() {
+		$setting = '';
+
+		foreach ( function_exists( 'wp_get_connectors' ) ? wp_get_connectors() : [] as $connector ) {
+			if ( 'ai_provider' === ( $connector['type'] ?? '' ) && ! empty( $connector['authentication']['setting_name'] ) ) {
+				$setting = $connector['authentication']['setting_name'];
+				break;
+			}
+		}
+
+		if ( '' === $setting ) {
+			$this->markTestSkipped( 'No AI connector with a credentials setting.' );
+		}
+
+		$this->use_fixture_models();
+
+		foreach ( [ 'add', 'update', 'delete' ] as $change ) {
+			Models::get_list();
+			$this->assertIsArray( get_transient( Models::TRANSIENT ), $change );
+
+			if ( 'delete' === $change ) {
+				delete_option( $setting );
+			} else {
+				update_option( $setting, "key-{$change}" );
+			}
+
+			$this->assertFalse( get_transient( Models::TRANSIENT ), $change );
+		}
+	}
+
+	/**
+	 * "Refresh models": settings managers only; returns the new list and what it found.
+	 *
+	 * @group chat
+	 */
+	public function test_rest_refresh_models() {
+		$this->use_fixture_models( [ 'down-ai' => 'timeout' ] );
+
+		global $wp_rest_server;
+
+		// The route comes from Chat::setup_settings_screen(), whether Chat is on or not.
+		$wp_rest_server = new \WP_REST_Server();
+		do_action( 'rest_api_init', $wp_rest_server );
+
+		$request  = new \WP_REST_Request( 'POST', '/elasticpress-labs/v1/chat-models/refresh' );
+		$response = rest_do_request( $request );
+		$data     = $response->get_data();
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertContains(
+			[
+				'value' => 'fixture-ai::fixture-small',
+				'label' => 'Fixture AI – fixture-small',
+			],
+			$data['models']
+		);
+		$this->assertMatchesRegularExpression( '/^Found \d+ models\./', $data['message'] );
+		$this->assertStringContainsString( 'The models of down-ai could not be loaded (timeout).', $data['message'] );
+		$this->assertSame( [ 'down-ai' => 'timeout' ], (array) $data['errors'] );
+
+		wp_set_current_user( $this->ep_factory->user->create( [ 'role' => 'editor' ] ) );
+		$this->assertSame( 403, rest_do_request( $request )->get_status() );
+
+		$wp_rest_server = null;
 	}
 
 	/**

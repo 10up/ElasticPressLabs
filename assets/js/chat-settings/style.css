@@ -22,3 +22,26 @@
 	display: block;
 	font-size: 12px;
 }
+
+/* "Refresh models": the button, then what the refresh found. */
+.ep-chat-models-refresh__row {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+
+.ep-chat-models-refresh__result {
+
+	&.is-success {
+		color: var(--wp-components-color-success, #007017);
+	}
+
+	&.is-error {
+		color: var(--wp-components-color-error, #cc1818);
+	}
+
+	&.is-success::before {
+		content: "✓ ";
+	}
+}

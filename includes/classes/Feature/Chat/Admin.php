@@ -503,6 +503,8 @@ class Admin {
 				},
 				$models['models']
 			),
+			// Models of these providers are kept on save (see Models::is_valid()).
+			'modelErrors' => (object) $models['errors'],
 			'featureUrl'  => admin_url( 'admin.php?page=elasticpress#/chat' ),
 			// The search methods that use the fallback and the query model.
 			'aiMethods'   => Settings::get_ai_search_methods(),
