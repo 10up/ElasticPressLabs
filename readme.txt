@@ -84,12 +84,14 @@ __Fixed:__
 * [Search Templates] The template field was not disabled while a template loaded. Props [@felipeelia](https://github.com/felipeelia).
 * [Co-Authors Plus] `false` was added to the synced taxonomies when the `author` taxonomy was not registered. Props [@felipeelia](https://github.com/felipeelia).
 * [Users] PHP warning when the `ep_wp_query_search_cached_users` filter returned users. Props [@felipeelia](https://github.com/felipeelia).
+* [Users] Searches for a URL or domain matched unrelated users that only shared a term such as `https` or a path segment. Props [@Sidsector9](https://github.com/Sidsector9) and [@felipeelia](https://github.com/felipeelia).
+* [AI Search Summary] Failures were not counted, some valid searches were refused, and the block stayed empty when the request failed. Props [@felipeelia](https://github.com/felipeelia).
 * Requests to AI services stayed in memory for the whole process, for the query log, even when query logging was off. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 
 __Security:__
 
 * The API key of AI requests is no longer shown in the query log or stored with failed queries. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
-* Bumped `fast-xml-parser` from 5.11.2 to 5.12.1, `follow-redirects` from 1.16.0 to 1.16.2, `simple-git` from 3.33.0 to 4.0.2, `@wordpress/env` from 11.17.0 to 12.0.0, `postcss-selector-parser` from 6.1.2 to 6.1.5, and `serialize-javascript` from 7.1.2 to 7.1.4. Props [@dependabot](https://github.com/dependabot).
+* Bumped `fast-xml-parser` from 5.11.2 to 5.12.1, `follow-redirects` from 1.16.0 to 1.16.2, `simple-git` from 3.33.0 to 4.0.2, `@wordpress/env` from 11.17.0 to 12.0.0, `postcss-selector-parser` from 6.1.2 to 6.1.5, `serialize-javascript` from 7.1.2 to 7.1.4, and `http-proxy-middleware` from 2.0.10 to 2.0.12. Props [@dependabot](https://github.com/dependabot).
 
 __Developer:__
 
