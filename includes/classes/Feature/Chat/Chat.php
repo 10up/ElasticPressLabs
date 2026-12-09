@@ -34,6 +34,21 @@ class Chat extends Feature implements ConnectionTestable {
 	public const INSTRUCTIONS_FIELD_TYPE = 'ep_chat_instructions';
 
 	/**
+	 * Settings field type for a model: a combobox whose options "Refresh models" can replace
+	 * without reloading the screen, rendered by the chat-settings script.
+	 *
+	 * @var string
+	 */
+	public const MODEL_FIELD_TYPE = 'ep_chat_model';
+
+	/**
+	 * Settings field type for the "Refresh models" button, rendered by the chat-settings script.
+	 *
+	 * @var string
+	 */
+	public const MODELS_REFRESH_FIELD_TYPE = 'ep_chat_models_refresh';
+
+	/**
 	 * Group
 	 *
 	 * @var string $group.
@@ -51,6 +66,14 @@ class Chat extends Feature implements ConnectionTestable {
 		'rerank_api_url' => '',
 		'rerank_model'   => '',
 	];
+
+	/**
+	 * Whether the settings schema was built without the models (see set_settings_schema()), so
+	 * the next read outside `rest_api_init` builds it again.
+	 *
+	 * @var bool
+	 */
+	protected $schema_lacks_models = false;
 
 	/**
 	 * Initialize feature setting its config
@@ -316,7 +339,8 @@ class Chat extends Feature implements ConnectionTestable {
 	 * @return void
 	 */
 	protected function set_settings_schema() {
-		$this->settings_schema = [];
+		$this->settings_schema     = [];
+		$this->schema_lacks_models = false;
 
 		// The screen only shows the requirements message, see requirements_status().
 		if ( ! static::is_elasticpress_supported() ) {
@@ -341,7 +365,12 @@ class Chat extends Feature implements ConnectionTestable {
 			'type'  => 'markup',
 		];
 
-		$models      = Models::get_list();
+		// ElasticPress builds every schema while registering its features route, on each REST
+		// request. That needs the keys and types only: the providers are not asked for it.
+		$load_models               = ! doing_action( 'rest_api_init' );
+		$this->schema_lacks_models = ! $load_models && ! Models::is_cached();
+
+		$models      = Models::get_list( $load_models );
 		$model_notes = '';
 
 		foreach ( $models['errors'] as $provider => $message ) {
@@ -349,13 +378,13 @@ class Chat extends Feature implements ConnectionTestable {
 			$model_notes .= ' ' . sprintf( __( 'The models of %1$s could not be loaded (%2$s); a saved model of that provider is kept.', 'elasticpress-labs' ), '<code>' . esc_html( $provider ) . '</code>', esc_html( $message ) );
 		}
 
-		$model_field = function ( string $key, string $empty_label ) use ( $model_notes ): array {
+		$model_field = function ( string $key, string $empty_label ) use ( $model_notes, $load_models ): array {
 			return [
 				'key'              => $key,
 				'label'            => Settings::get_label( $key ),
 				'help'             => $this->get_help_html( $key ) . $model_notes,
-				'type'             => 'combobox',
-				'options'          => Models::get_options( $empty_label ),
+				'type'             => self::MODEL_FIELD_TYPE,
+				'options'          => Models::get_options( $empty_label, $load_models ),
 				'default'          => '',
 				'field_group_slug' => 'chat_models',
 			];
@@ -368,6 +397,13 @@ class Chat extends Feature implements ConnectionTestable {
 		$this->settings_schema[] = $model_field( 'query_model', __( 'The question model', 'elasticpress-labs' ) ) + $this->get_ai_method_condition();
 		$this->settings_schema[] = $model_field( 'summary_model', __( 'The chat bot’s answer model', 'elasticpress-labs' ) );
 		$this->settings_schema[] = $model_field( 'verifier_model', __( 'Same as the answer model', 'elasticpress-labs' ) );
+		$this->settings_schema[] = [
+			'key'              => 'models_refresh',
+			'label'            => __( 'Refresh models', 'elasticpress-labs' ),
+			'help'             => __( 'Asks the AI providers for their models again, for example after a provider adds one. The list is otherwise kept for up to 12 hours, and refreshed when a provider’s credentials change in Connectors.', 'elasticpress-labs' ),
+			'type'             => self::MODELS_REFRESH_FIELD_TYPE,
+			'field_group_slug' => 'chat_models',
+		];
 
 		// Re-ranker: the connection, its test, and the default minimum score.
 		$this->settings_schema[] = $this->get_subheading( 'chat_rerank_intro', '', __( 'Re-ranks the search results by relevance before the model reads them. Each chat bot turns it on or off.', 'elasticpress-labs' ), 'chat_rerank' );
@@ -609,6 +645,20 @@ class Chat extends Feature implements ConnectionTestable {
 	}
 
 	/**
+	 * The settings schema, built again with the models when it was built without them (during
+	 * `rest_api_init`) and is now read for something that shows or checks them.
+	 *
+	 * @return array
+	 */
+	public function get_settings_schema() {
+		if ( $this->schema_lacks_models && ! doing_action( 'rest_api_init' ) ) {
+			$this->reset_settings_schema();
+		}
+
+		return parent::get_settings_schema();
+	}
+
+	/**
 	 * Hooks for the ElasticPress features screen, which renders the Chat settings whether or not
 	 * Chat is on. Does nothing before ElasticPress 5.4.0, where Chat is unavailable.
 	 *
@@ -622,10 +672,11 @@ class Chat extends Feature implements ConnectionTestable {
 		add_filter( 'ep_settings_field_types', [ $this, 'add_settings_field_types' ] );
 		// Before ElasticPress (10), so the control is registered when the screen renders.
 		add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_settings_script' ], 9 );
+		add_action( 'rest_api_init', [ new \ElasticPressLabs\REST\ChatModels(), 'register_routes' ] );
 	}
 
 	/**
-	 * Add the answer instructions field type.
+	 * Add the answer instructions, model, and "Refresh models" field types.
 	 *
 	 * @param string[] $types Field types.
 	 * @return string[]
@@ -633,12 +684,15 @@ class Chat extends Feature implements ConnectionTestable {
 	public function add_settings_field_types( $types ) {
 		$types   = (array) $types;
 		$types[] = self::INSTRUCTIONS_FIELD_TYPE;
+		$types[] = self::MODEL_FIELD_TYPE;
+		$types[] = self::MODELS_REFRESH_FIELD_TYPE;
 
 		return $types;
 	}
 
 	/**
-	 * Enqueue the script that renders the answer instructions field on the features screen.
+	 * Enqueue the script that renders the answer instructions, model, and "Refresh models" fields
+	 * on the features screen.
 	 *
 	 * @return void
 	 */
@@ -674,8 +728,13 @@ class Chat extends Feature implements ConnectionTestable {
 			'ep_chat_settings_script',
 			'epChatSettings',
 			[
-				'fieldType'       => self::INSTRUCTIONS_FIELD_TYPE,
-				'previewEndpoint' => 'elasticpress-labs/v1/chat-bots/prompt-preview',
+				'fieldType'        => self::INSTRUCTIONS_FIELD_TYPE,
+				'modelFieldType'   => self::MODEL_FIELD_TYPE,
+				'refreshFieldType' => self::MODELS_REFRESH_FIELD_TYPE,
+				'previewEndpoint'  => 'elasticpress-labs/v1/chat-bots/prompt-preview',
+				'refreshEndpoint'  => 'elasticpress-labs/v1/chat-models/refresh',
+				// Models of these providers are kept on save (see Models::is_valid()).
+				'modelErrors'      => (object) Models::get_list()['errors'],
 			]
 		);
 	}

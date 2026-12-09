@@ -12,6 +12,7 @@ use ElasticPressLabs\Feature\Chat\Gates\Gate;
 use ElasticPressLabs\Feature\Chat\Gates\Gate_Result;
 use ElasticPressLabs\Feature\Chat\Gates\Gate_Runner;
 use ElasticPressLabs\Feature\Chat\Gates\Gates;
+use ElasticPressLabs\Feature\Chat\Gates\Injection_Defense_Gate;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly.
@@ -88,8 +89,9 @@ class Pipeline {
 	protected $context = [];
 
 	/**
-	 * Every passage the search returned, before re-ranking and checks drop any: the reports a
-	 * declined query can be clarified with.
+	 * The passages the search returned, without the ones the `ep_chat_rerank` and
+	 * `ep_chat_filter_passages` filters removed: the reports a declined query can be clarified
+	 * with. The re-ranker floor and the checks do not drop any.
 	 *
 	 * @var array
 	 */
@@ -236,7 +238,7 @@ class Pipeline {
 		Steps::report( Steps::RERANK );
 
 		// The re-ranker scores passages against what was searched for.
-		$passages = ( new Reranker() )->apply( $passages, $plan['query'], $bot );
+		$reranked = ( new Reranker() )->apply( $passages, $plan['query'], $bot );
 
 		/**
 		 * Filters retrieved Chat passages before synthesis. Return the same
@@ -249,7 +251,7 @@ class Pipeline {
 		 * @param {array}  $bot      Selected chat bot.
 		 * @return {array} Filtered passages.
 		 */
-		$passages = apply_filters( 'ep_chat_rerank', $passages, $context['question'], $bot );
+		$passages = apply_filters( 'ep_chat_rerank', $reranked, $context['question'], $bot );
 
 		/**
 		 * Filters passages after re-rank.
@@ -266,6 +268,8 @@ class Pipeline {
 		if ( ! is_array( $passages ) ) {
 			$passages = [];
 		}
+
+		$this->retrieved = $this->without_filtered_out( $this->retrieved, $reranked, $passages );
 
 		$context['passages'] = $passages;
 		$this->context       = $context;
@@ -481,13 +485,14 @@ class Pipeline {
 		// A gate that read the ambiguity itself (Ambiguity_Gate: several waves of one report) carries
 		// the offer in its result; no model call and no "Offer clarifying choices" setting needed.
 		$clarify = Clarifier::from_gate( $result->get_context() );
+		$found   = $this->get_clarify_passages( $bot );
 
 		if ( null === $clarify ) {
-			$clarify = ( new Clarifier() )->clarify( $this->question, $code, $this->retrieved, $bot );
+			$clarify = ( new Clarifier() )->clarify( $this->question, $code, $found, $bot );
 		}
 
 		if ( null !== $clarify ) {
-			return $this->clarified( $clarify, $code, $bot );
+			return $this->clarified( $clarify, $code, $bot, $found );
 		}
 
 		if ( isset( $reasons[ $code ] ) ) {
@@ -644,14 +649,15 @@ class Pipeline {
 	 * @param array  $clarify `prompt`, `options`, `model`.
 	 * @param string $code    Refusal code it replaces.
 	 * @param array  $bot     Selected chat bot.
+	 * @param array  $hits    Reports found (see get_clarify_passages()).
 	 * @return array
 	 */
-	protected function clarified( array $clarify, string $code, array $bot ): array {
+	protected function clarified( array $clarify, string $code, array $bot, array $hits ): array {
 		return $this->finish(
 			Storage::STATUS_CLARIFY,
 			$clarify['prompt'],
 			[
-				'hits'           => $this->retrieved,
+				'hits'           => $hits,
 				'refusal_reason' => $code,
 				'clarify'        => [
 					'prompt'  => $clarify['prompt'],
@@ -661,6 +667,65 @@ class Pipeline {
 			],
 			$bot
 		);
+	}
+
+	/**
+	 * The retrieved passages without the ones the `ep_chat_rerank` and `ep_chat_filter_passages`
+	 * filters removed, and with the changes those filters made. The ones the re-ranker dropped
+	 * (below its floor) stay: they are still reports the search found.
+	 *
+	 * @param array $retrieved Passages the search returned.
+	 * @param array $reranked  Passages after the re-ranker, before the filters.
+	 * @param array $filtered  Passages after the filters.
+	 * @return array
+	 */
+	protected function without_filtered_out( array $retrieved, array $reranked, array $filtered ): array {
+		$after   = [];
+		$offered = [];
+
+		foreach ( $filtered as $passage ) {
+			if ( is_array( $passage ) && isset( $passage['id'] ) ) {
+				$after[ (string) $passage['id'] ] = $passage;
+			}
+		}
+
+		foreach ( $reranked as $passage ) {
+			if ( is_array( $passage ) && isset( $passage['id'] ) ) {
+				$offered[ (string) $passage['id'] ] = true;
+			}
+		}
+
+		$kept = [];
+
+		foreach ( $retrieved as $passage ) {
+			$id = (string) ( $passage['id'] ?? '' );
+
+			if ( isset( $after[ $id ] ) ) {
+				$kept[] = $after[ $id ];
+			} elseif ( ! isset( $offered[ $id ] ) ) {
+				$kept[] = $passage;
+			}
+		}
+
+		return $kept;
+	}
+
+	/**
+	 * The reports a declined query can be clarified with: the retrieved passages, cleaned of
+	 * planted instructions like the passages the model answers from, when the bot runs the
+	 * injection defense.
+	 *
+	 * @param array $bot Selected chat bot.
+	 * @return array
+	 */
+	protected function get_clarify_passages( array $bot ): array {
+		$gate = Gates::registry()->get( Injection_Defense_Gate::SLUG );
+
+		if ( ! $gate instanceof Gate || ! Gates::should_run( $gate, $bot ) ) {
+			return $this->retrieved;
+		}
+
+		return ( new Injection() )->clean_passages( $this->retrieved )['passages'];
 	}
 
 	/**

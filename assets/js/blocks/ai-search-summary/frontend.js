@@ -28,6 +28,11 @@ const App = () => {
 				setClassName(response.class);
 				setMessage(response.html);
 			})
+			.catch(() => {
+				// The request failed (an HTTP error or no connection): mark the block, like the errors the endpoint returns.
+				setClassName('ep-ai-search-summary-error');
+				setMessage('');
+			})
 			.finally(() => {
 				setIsLoading(false);
 			});

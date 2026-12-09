@@ -225,6 +225,8 @@ function maybe_load_features() {
 	$chat = new \ElasticPressLabs\Feature\Chat\Chat();
 	\ElasticPress\Features::factory()->register_feature( $chat );
 	$chat->setup_settings_screen();
+	// Whether Chat is on or not: the list is cached either way.
+	\ElasticPressLabs\Feature\Chat\Models::setup();
 
 	$geo_location = \ElasticPress\Features::factory()->get_registered_feature( 'geo_location' );
 	if ( $geo_location instanceof \ElasticPressLabs\Feature\GeoLocation ) {

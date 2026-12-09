@@ -6,6 +6,7 @@ import { __, _n, sprintf } from '@wordpress/i18n';
 /**
  * Internal dependencies.
  */
+import { isModelUnavailable } from '../../chat-shared/model-availability';
 import { answering, availableGates, executionModes } from '../config';
 
 /**
@@ -116,6 +117,30 @@ export const toFormValues = (bot) => {
  */
 export const countChanges = (overrides, keys = OVERRIDE_KEYS) =>
 	keys.filter((key) => (overrides[key] ?? '') !== '').length;
+
+/**
+ * How many of these settings hold a model the providers no longer offer: the bot cannot be
+ * saved until each one is changed or cleared.
+ *
+ * @param {object} overrides Key => string.
+ * @param {Array} keys Setting keys.
+ * @returns {number}
+ */
+export const countUnavailableModels = (overrides, keys = OVERRIDE_KEYS) =>
+	keys.filter(
+		(key) =>
+			answering.fields[key]?.type === 'model' &&
+			isModelUnavailable(overrides[key] ?? '', answering.models, answering.modelErrors),
+	).length;
+
+/**
+ * "Model not available", or nothing.
+ *
+ * @param {number} count Settings with a model the providers no longer offer.
+ * @returns {string}
+ */
+export const describeUnavailableModels = (count) =>
+	count ? _n('Model not available', 'Models not available', count, 'elasticpress-labs') : '';
 
 /**
  * "2 changes", or nothing.

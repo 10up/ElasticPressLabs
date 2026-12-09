@@ -12,7 +12,12 @@ import { dragHandle } from '@wordpress/icons';
 import { useChatBotsDispatch } from '../provider';
 import useRequest from '../use-request';
 import BotFields, { useBotForm } from './bot-form';
-import { getGateRows, summarize } from './values';
+import {
+	countUnavailableModels,
+	describeUnavailableModels,
+	getGateRows,
+	summarize,
+} from './values';
 
 /**
  * A chat bot: its name and a one-line summary, and its settings when open.
@@ -60,6 +65,7 @@ export default ({ bot, canReorder, isDefault, initialOpen = false, onMove }) => 
 		});
 
 	const elementId = `ep-chat-bot-${bot.id}`;
+	const unavailableModels = countUnavailableModels(form.values.overrides);
 
 	const title = (
 		<span className="ep-chat-bot-row__title">
@@ -68,6 +74,11 @@ export default ({ bot, canReorder, isDefault, initialOpen = false, onMove }) => 
 				{isDefault ? (
 					<span className="ep-chat-bot-row__tag">
 						{__('Default', 'elasticpress-labs')}
+					</span>
+				) : null}
+				{unavailableModels ? (
+					<span className="ep-chat-bot-row__tag is-error">
+						{describeUnavailableModels(unavailableModels)}
 					</span>
 				) : null}
 				{form.isDirty ? (

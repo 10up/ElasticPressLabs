@@ -1362,6 +1362,224 @@ class TestUser extends BaseTestCase {
 	}
 
 	/**
+	 * Test URL searches require all terms in the matching field.
+	 *
+	 * @since 2.6.0
+	 * @dataProvider userUrlSearchFields
+	 * @param array $search_args Query arguments selecting search fields.
+	 * @param array $expected    Matching fixture names.
+	 * @group user
+	 */
+	public function test_user_query_user_url( $search_args, $expected ) {
+		$user_ids = [
+			'website' => $this->ep_factory->user->create( [ 'user_url' => 'https://elasticpress.io' ] ),
+			'display' => $this->ep_factory->user->create(
+				[
+					'user_url'     => '',
+					'display_name' => 'https://elasticpress.io',
+				]
+			),
+		];
+
+		$this->ep_factory->user->create( [ 'user_url' => 'https://example.com' ] );
+		$this->ep_factory->user->create(
+			[
+				'user_url'     => '',
+				'display_name' => 'https',
+			]
+		);
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$user_query = new \WP_User_Query(
+			array_merge(
+				[
+					'ep_integrate' => true,
+					'search'       => 'https://elasticpress.io',
+				],
+				$search_args
+			)
+		);
+
+		$expected_ids = array_values( array_intersect_key( $user_ids, array_flip( $expected ) ) );
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEqualSets( $expected_ids, wp_list_pluck( $user_query->results, 'ID' ) );
+	}
+
+	/**
+	 * Search fields for test_user_query_user_url.
+	 *
+	 * @since 2.6.0
+	 * @return array
+	 */
+	public static function userUrlSearchFields() {
+		return [
+			'website'        => [ [ 'search_columns' => [ 'user_url' ] ], [ 'website' ] ],
+			'default fields' => [ [], [ 'website', 'display' ] ],
+			'mixed fields'   => [ [ 'search_columns' => [ 'user_url', 'display_name' ] ], [ 'website', 'display' ] ],
+			'search fields'  => [ [ 'search_fields' => [ 'user_url^2' ] ], [ 'website' ] ],
+		];
+	}
+
+	/**
+	 * Test URL, domain, and plain-text searches on the user URL.
+	 *
+	 * Bare domains already matched correctly before the URL handling: the analyzer splits them into
+	 * a single phrase. They stay here to guard that behavior.
+	 *
+	 * @since 2.6.0
+	 * @dataProvider userUrlSearches
+	 * @param string $search   Search text.
+	 * @param array  $expected Matching fixture names.
+	 * @group user
+	 */
+	public function test_user_query_user_url_searches( $search, $expected ) {
+		$user_ids = [
+			'elasticpress.io'  => $this->ep_factory->user->create( [ 'user_url' => 'https://elasticpress.io' ] ),
+			'elasticpress.com' => $this->ep_factory->user->create( [ 'user_url' => 'https://elasticpress.com/docs' ] ),
+			'example.com'      => $this->ep_factory->user->create( [ 'user_url' => 'https://www.example.com' ] ),
+			'example.org'      => $this->ep_factory->user->create( [ 'user_url' => 'https://example.org/docs' ] ),
+		];
+
+		$this->ep_factory->user->create( [ 'user_url' => '' ] );
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$user_query = new \WP_User_Query(
+			[
+				'ep_integrate'   => true,
+				'search'         => $search,
+				'search_columns' => [ 'user_url' ],
+			]
+		);
+
+		$expected_ids = array_values( array_intersect_key( $user_ids, array_flip( $expected ) ) );
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEqualSets( $expected_ids, wp_list_pluck( $user_query->results, 'ID' ) );
+	}
+
+	/**
+	 * Searches for test_user_query_user_url_searches.
+	 *
+	 * @since 2.6.0
+	 * @return array
+	 */
+	public static function userUrlSearches() {
+		return [
+			'full URL'          => [ 'https://elasticpress.io', [ 'elasticpress.io' ] ],
+			'uppercase URL'     => [ 'HTTPS://ELASTICPRESS.IO', [ 'elasticpress.io' ] ],
+			'URL stars, spaces' => [ ' *https://elasticpress.io* ', [ 'elasticpress.io' ] ],
+			'domain and path'   => [ 'example.org/docs', [ 'example.org' ] ],
+			'bare domain'       => [ 'example.com', [ 'example.com' ] ],
+			'www domain'        => [ 'www.example.com', [ 'example.com' ] ],
+			'other TLD'         => [ 'elasticpress.com', [ 'elasticpress.com' ] ],
+			'single word'       => [ 'elasticpress', [ 'elasticpress.io', 'elasticpress.com' ] ],
+			'starred word'      => [ '*elasticpress*', [ 'elasticpress.io', 'elasticpress.com' ] ],
+			'plain words (or)'  => [ 'elasticpress unmatched', [ 'elasticpress.io', 'elasticpress.com' ] ],
+		];
+	}
+
+	/**
+	 * Test which searches are treated as URLs.
+	 *
+	 * @since 2.6.0
+	 * @dataProvider urlSearchDetection
+	 * @param string $search   Search text.
+	 * @param bool   $is_url   Whether all terms should be required.
+	 * @group user
+	 */
+	public function test_require_all_url_search_terms( $search, $is_url ) {
+		$query = [
+			'bool' => [
+				'should' => [
+					[
+						'multi_match' => [
+							'query' => $search,
+							'type'  => 'phrase',
+						],
+					],
+					[
+						'multi_match' => [
+							'query'    => $search,
+							'operator' => 'or',
+						],
+					],
+					[ 'multi_match' => [ 'query' => $search ] ],
+					[ 'match_all' => new \stdClass() ],
+				],
+			],
+		];
+
+		$expected = $query;
+		if ( $is_url ) {
+			$expected['bool']['should'][2]['multi_match']['operator'] = 'and';
+		}
+
+		$user = ElasticPress\Indexables::factory()->get( 'user' );
+
+		$this->assertEquals( $expected, $user->require_all_url_search_terms( $query, [], $search ) );
+	}
+
+	/**
+	 * Searches for test_require_all_url_search_terms.
+	 *
+	 * @since 2.6.0
+	 * @return array
+	 */
+	public static function urlSearchDetection() {
+		return [
+			'https URL'      => [ 'https://elasticpress.io/path?x=1', true ],
+			'http host only' => [ 'http://localhost', true ],
+			'bare domain'    => [ 'example.com', true ],
+			'domain + path'  => [ 'www.example.co.uk/about', true ],
+			'domain + port'  => [ 'example.com:8080', true ],
+			'starred domain' => [ '*example.com*', true ],
+			'single word'    => [ 'elasticpress', false ],
+			'two words'      => [ 'example com', false ],
+			'version number' => [ 'v1.2', false ],
+			'email'          => [ 'user@example.com', false ],
+			'other scheme'   => [ 'ftp://example', false ],
+		];
+	}
+
+	/**
+	 * Test a callback at the default priority can undo the URL handling.
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_user_query_user_url_filter_override() {
+		$user_ids = [
+			$this->ep_factory->user->create( [ 'user_url' => 'https://elasticpress.io' ] ),
+			$this->ep_factory->user->create( [ 'user_url' => 'https://example.com' ] ),
+		];
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$filter = static function ( $query ) {
+			$query['bool']['should'][2]['multi_match']['operator'] = 'or';
+			return $query;
+		};
+
+		add_filter( 'ep_user_formatted_args_query', $filter );
+
+		$user_query = new \WP_User_Query(
+			[
+				'ep_integrate'   => true,
+				'search'         => 'https://elasticpress.io',
+				'search_columns' => [ 'user_url' ],
+			]
+		);
+
+		remove_filter( 'ep_user_formatted_args_query', $filter );
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEqualSets( $user_ids, wp_list_pluck( $user_query->results, 'ID' ) );
+	}
+
+	/**
 	 * Test user query search by user nicename.
 	 */
 	public function testUserQueryUserNiceName() {

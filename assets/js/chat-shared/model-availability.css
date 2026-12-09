@@ -1,0 +1,11 @@
+/* A model field whose model the providers no longer list: it blocks saving. */
+.ep-chat-model-unavailable {
+	color: var(--wp-components-color-error, #cc1818);
+	font-size: 12px;
+	margin: 8px 0 0;
+}
+
+.ep-chat-model-control:where(.is-unavailable) :where(.components-combobox-control__suggestions-container) {
+	border-color: var(--wp-components-color-error, #cc1818);
+	box-shadow: 0 0 0 0.5px var(--wp-components-color-error, #cc1818);
+}

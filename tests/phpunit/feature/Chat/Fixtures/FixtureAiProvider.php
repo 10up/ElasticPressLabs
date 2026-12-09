@@ -8,6 +8,7 @@
 
 namespace ElasticPressLabsTest;
 
+use WordPress\AiClient\Common\Contracts\CachesDataInterface;
 use WordPress\AiClient\Providers\AbstractProvider;
 use WordPress\AiClient\Providers\Contracts\ModelMetadataDirectoryInterface;
 use WordPress\AiClient\Providers\Contracts\ProviderAvailabilityInterface;
@@ -52,6 +53,13 @@ class FixtureAiProvider extends AbstractProvider {
 	 * @var array<string, array<int, float|null>>
 	 */
 	public static $temperatures = [];
+
+	/**
+	 * How many times the model directory's caches were invalidated.
+	 *
+	 * @var int
+	 */
+	public static $invalidations = 0;
 
 	/**
 	 * Register the provider once with the default registry.
@@ -112,7 +120,16 @@ class FixtureAiProvider extends AbstractProvider {
 	 * @return ModelMetadataDirectoryInterface
 	 */
 	protected static function createModelMetadataDirectory(): ModelMetadataDirectoryInterface { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid
-		return new class() implements ModelMetadataDirectoryInterface {
+		return new class() implements ModelMetadataDirectoryInterface, CachesDataInterface {
+			/**
+			 * Count the call: the directory keeps nothing.
+			 *
+			 * @return void
+			 */
+			public function invalidateCaches(): void { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid
+				++FixtureAiProvider::$invalidations;
+			}
+
 			/**
 			 * The two models.
 			 *
