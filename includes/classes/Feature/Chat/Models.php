@@ -39,6 +39,14 @@ class Models {
 	public const TRANSIENT = 'ep_chat_models';
 
 	/**
+	 * Seconds the list is kept. Providers rarely change their models; "Refresh models" and a
+	 * change of a connector's credentials drop it sooner.
+	 *
+	 * @var int
+	 */
+	public const TTL = 12 * HOUR_IN_SECONDS;
+
+	/**
 	 * Per-request cache of the list.
 	 *
 	 * @var array|null
@@ -48,11 +56,14 @@ class Models {
 	/**
 	 * Text-generation models of every configured provider, and the providers whose list failed.
 	 *
-	 * Kept in a transient for 12 hours (5 minutes when a provider failed).
+	 * Kept in a transient for 12 hours (5 minutes when a provider failed). reset() drops it, and
+	 * runs when a connector's credentials change and on "Refresh models".
 	 *
+	 * @param bool $load Whether to ask the providers when the list is not cached. False returns
+	 *                   an empty list instead (still filtered), and does not keep it.
 	 * @return array{models: array<int, array{value: string, label: string, provider: string, model: string}>, errors: array<string, string>}
 	 */
-	public static function get_list(): array {
+	public static function get_list( bool $load = true ): array {
 		if ( null !== self::$list ) {
 			return self::$list;
 		}
@@ -62,16 +73,20 @@ class Models {
 			'errors' => [],
 		];
 
+		$is_loaded = true;
+
 		if ( class_exists( '\WordPress\AiClient\AiClient' ) ) {
 			$cached = get_transient( self::TRANSIENT );
 
 			if ( is_array( $cached ) && isset( $cached['models'], $cached['errors'] ) ) {
 				$list = $cached;
+			} elseif ( ! $load ) {
+				$is_loaded = false;
 			} else {
 				$list = self::load_list();
 
 				// A list with a failed provider is tried again soon.
-				set_transient( self::TRANSIENT, $list, $list['errors'] ? 5 * MINUTE_IN_SECONDS : 12 * HOUR_IN_SECONDS );
+				set_transient( self::TRANSIENT, $list, $list['errors'] ? 5 * MINUTE_IN_SECONDS : self::TTL );
 			}
 		}
 
@@ -85,12 +100,33 @@ class Models {
 		 */
 		$filtered = apply_filters( 'ep_chat_models', $list );
 
-		self::$list = [
+		$list = [
 			'models' => array_values( is_array( $filtered['models'] ?? null ) ? $filtered['models'] : [] ),
 			'errors' => is_array( $filtered['errors'] ?? null ) ? $filtered['errors'] : [],
 		];
 
-		return self::$list;
+		// A list that was not loaded is not kept: a later call in this request may load it.
+		if ( $is_loaded ) {
+			self::$list = $list;
+		}
+
+		return $list;
+	}
+
+	/**
+	 * Whether the list is at hand without asking the providers: already read in this request, or
+	 * in the transient.
+	 *
+	 * @return bool
+	 */
+	public static function is_cached(): bool {
+		if ( null !== self::$list || ! class_exists( '\WordPress\AiClient\AiClient' ) ) {
+			return true;
+		}
+
+		$cached = get_transient( self::TRANSIENT );
+
+		return is_array( $cached ) && isset( $cached['models'], $cached['errors'] );
 	}
 
 	/**
@@ -172,22 +208,95 @@ class Models {
 	}
 
 	/**
-	 * Drop the cached list, so the next call asks the providers again.
+	 * Clear the list when an AI connector's credentials are added, changed, or removed: another
+	 * key can reach other models, and a new provider has models of its own.
+	 *
+	 * Connectors are registered on `init` (priority 15), so their settings are known after it.
+	 *
+	 * @return void
+	 */
+	public static function setup() {
+		add_action( 'init', [ __CLASS__, 'watch_connector_settings' ], 21 );
+	}
+
+	/**
+	 * Hook reset() to the option of each AI connector's credentials.
+	 *
+	 * @return void
+	 */
+	public static function watch_connector_settings() {
+		if ( ! function_exists( 'wp_get_connectors' ) ) {
+			return;
+		}
+
+		foreach ( wp_get_connectors() as $connector ) {
+			$setting = (string) ( $connector['authentication']['setting_name'] ?? '' );
+
+			if ( 'ai_provider' !== ( $connector['type'] ?? '' ) || '' === $setting ) {
+				continue;
+			}
+
+			add_action( "add_option_{$setting}", [ __CLASS__, 'reset' ], 10, 0 );
+			add_action( "update_option_{$setting}", [ __CLASS__, 'reset' ], 10, 0 );
+			add_action( "delete_option_{$setting}", [ __CLASS__, 'reset' ], 10, 0 );
+		}
+	}
+
+	/**
+	 * Drop the cached list, so the next call asks the providers again: the Labs transient, and
+	 * the list the AI client keeps for each provider (in the object cache, for 24 hours).
 	 *
 	 * @return void
 	 */
 	public static function reset() {
 		self::$list = null;
 		delete_transient( self::TRANSIENT );
+
+		if ( ! class_exists( '\WordPress\AiClient\AiClient' ) ) {
+			return;
+		}
+
+		try {
+			$registry     = \WordPress\AiClient\AiClient::defaultRegistry();
+			$provider_ids = $registry->getRegisteredProviderIds();
+		} catch ( \Throwable $e ) {
+			return;
+		}
+
+		foreach ( $provider_ids as $provider_id ) {
+			try {
+				$class     = $registry->getProviderClassName( $provider_id );
+				$directory = $class::modelMetadataDirectory();
+
+				if ( $directory instanceof \WordPress\AiClient\Common\Contracts\CachesDataInterface ) {
+					$directory->invalidateCaches();
+				}
+			} catch ( \Throwable $e ) {
+				continue;
+			}
+		}
+	}
+
+	/**
+	 * Ask the providers again, now: reset(), then load the list.
+	 *
+	 * @return array See get_list().
+	 */
+	public static function refresh(): array {
+		self::reset();
+
+		return self::get_list();
 	}
 
 	/**
 	 * Options for a select field: an empty option first, then every model.
 	 *
 	 * @param string $empty_label Label of the empty option.
+	 * @param bool   $load        Whether to ask the providers when the list is not cached (see
+	 *                            get_list()).
 	 * @return array<int, array{value: string, label: string}>
 	 */
-	public static function get_options( string $empty_label ): array {
+	public static function get_options( string $empty_label, bool $load = true ): array {
 		$options = [
 			[
 				'value' => '',
@@ -195,7 +304,7 @@ class Models {
 			],
 		];
 
-		foreach ( self::get_list()['models'] as $model ) {
+		foreach ( self::get_list( $load )['models'] as $model ) {
 			$options[] = [
 				'value' => $model['value'],
 				'label' => $model['label'],

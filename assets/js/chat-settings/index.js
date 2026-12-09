@@ -9,13 +9,15 @@ import { WPElement } from '@wordpress/element';
  * Internal dependencies.
  */
 import PromptPreview from '../chat-shared/prompt-preview';
+import { ModelControl, RefreshModelsControl } from './models';
 import '../chat-shared/help-more.css';
 import './style.css';
 
 /**
  * Window dependencies.
  */
-const { fieldType, previewEndpoint } = window.epChatSettings || {};
+const { fieldType, modelFieldType, previewEndpoint, refreshFieldType } =
+	window.epChatSettings || {};
 
 /**
  * Answer instructions on the Chat feature: a text area and a preview of the full prompt.
@@ -49,3 +51,11 @@ const InstructionsControl = ({ disabled, help, label, onChange, value }) => (
 addFilter('ep.Features.Control', 'elasticpress-labs/chat-instructions', (component, type) =>
 	type === fieldType ? InstructionsControl : component,
 );
+
+addFilter('ep.Features.Control', 'elasticpress-labs/chat-models', (component, type) => {
+	if (type === modelFieldType) {
+		return ModelControl;
+	}
+
+	return type === refreshFieldType ? RefreshModelsControl : component;
+});

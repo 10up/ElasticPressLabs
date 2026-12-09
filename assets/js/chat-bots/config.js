@@ -5,7 +5,7 @@ const {
 	restApiEndpoint,
 	availableGates = [],
 	executionModes = [],
-	answering = { fields: {}, models: [], featureUrl: '', rerankSetUp: false },
+	answering = { fields: {}, models: [], modelErrors: {}, featureUrl: '', rerankSetUp: false },
 	gateStages = {},
 } = window.epChatBots || {};
 

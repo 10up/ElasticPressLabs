@@ -17,6 +17,8 @@ import InheritedField from './inherited-field';
 import {
 	BOX_KEYS,
 	countChanges,
+	countUnavailableModels,
+	describeUnavailableModels,
 	describeChanges,
 	getEffectiveValue,
 	isAiMethod,
@@ -105,13 +107,19 @@ export default ({ form, gates, botId }) => {
 		</InheritedField>
 	);
 	const badge = (box) => describeChanges(countChanges(values.overrides, BOX_KEYS[box]));
+	const alert = (box) =>
+		describeUnavailableModels(countUnavailableModels(values.overrides, BOX_KEYS[box]));
 
 	return (
 		<>
 			<FieldBox initialOpen title={__('General', 'elasticpress-labs')}>
 				<GeneralFields form={form} />
 			</FieldBox>
-			<FieldBox badge={badge('answers')} title={__('Answers', 'elasticpress-labs')}>
+			<FieldBox
+				alert={alert('answers')}
+				badge={badge('answers')}
+				title={__('Answers', 'elasticpress-labs')}
+			>
 				{BOX_KEYS.answers.map((key) =>
 					field(
 						key,
@@ -128,7 +136,11 @@ export default ({ form, gates, botId }) => {
 					),
 				)}
 			</FieldBox>
-			<FieldBox badge={badge('search')} title={__('Search', 'elasticpress-labs')}>
+			<FieldBox
+				alert={alert('search')}
+				badge={badge('search')}
+				title={__('Search', 'elasticpress-labs')}
+			>
 				{field('retrieve_count')}
 				<div className="ep-chat-bot-field">
 					<ToggleControl
