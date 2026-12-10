@@ -45,15 +45,15 @@ Please report security bugs found in the source code of the ElasticPress Labs pl
 
 = 2.6.0 - 2026-XX-XX =
 
-**Note that this release bumps the minimum required WordPress version to 6.2.** AI Chat and the "Test connection" buttons need ElasticPress 5.4.0 or later (AI Chat also needs WordPress 7.0). On older ElasticPress versions, AI Chat reports that it needs 5.4.0 and stays off, and the "Test connection" buttons do not show. Vector Embeddings works on older versions too, but looks up the stored vectors of a batch with one request per post.
+**Note that this release bumps the minimum required WordPress version to 6.2.** AI Chat and the "Test connection" buttons need ElasticPress 5.3.7 or later (AI Chat also needs WordPress 7.0). On older ElasticPress versions, AI Chat reports that it needs 5.3.7 and stays off, and the "Test connection" buttons do not show. Vector Embeddings works on older versions too, but looks up the stored vectors of a batch with one request per post.
 
 __Added:__
 
-* [AI Chat] New AI Chat feature: answers questions from the site's content with cited sources, answer checks, chat bots, and a conversation history. Requires WordPress 7.0 and ElasticPress 5.4. Props [@felipeelia](https://github.com/felipeelia), [@tott](https://github.com/tott), and [@MomoFadaly](https://github.com/MomoFadaly).
+* [AI Chat] New AI Chat feature: answers questions from the site's content with cited sources, answer checks, chat bots, and a conversation history. Requires WordPress 7.0 and ElasticPress 5.3.7. Props [@felipeelia](https://github.com/felipeelia), [@tott](https://github.com/tott), and [@MomoFadaly](https://github.com/MomoFadaly).
 * [AI Chat] "AI-generated query" search method, where a model writes the search query, checked before it runs. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [AI Chat] Setting to delete conversations after a number of days. Props [@felipeelia](https://github.com/felipeelia).
 * [AI Chat] Optional "Survey wave check" gate that asks which wave of a recurring report the reader means when a question names no year. Props [@felipeelia](https://github.com/felipeelia) and [@MomoFadaly](https://github.com/MomoFadaly).
-* [Vector Embeddings] [AI Search Summary] "Test connection" buttons. Requires ElasticPress 5.4. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
+* [Vector Embeddings] [AI Search Summary] "Test connection" buttons. Requires ElasticPress 5.3.7. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Vector Embeddings] Reuse the vectors of unchanged chunks when a post is indexed again, and only embed new or changed chunks. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Vector Embeddings] Add the missing fields to existing indices when the feature is activated or updated, without a full sync. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Semantic Search] The best matching chunks of each post are returned as `$post->matched_chunks`. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
