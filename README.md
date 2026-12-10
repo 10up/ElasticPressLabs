@@ -23,13 +23,13 @@ This plugin provides a simple interface to enable and disable features.
 * [WordPress](http://wordpress.org) 6.2+
 * [ElasticPress plugin](https://github.com/10up/ElasticPress/) 5.0.0+
 
-AI Chat needs WordPress 7.0+ and ElasticPress 5.4.0+.
+AI Chat needs WordPress 7.0+ and ElasticPress 5.3.7+.
 
 ## Features
 
 ### AI Chat
 
-Answer questions in wp-admin from your published content, with the sources of each answer cited. Answers are checked before they are shown, chat bots let you set up different instructions and models for different uses, and past conversations are listed in a History screen. Requires the Vector Embeddings feature, an AI provider, WordPress 7.0+, and ElasticPress 5.4.0+.
+Answer questions in wp-admin from your published content, with the sources of each answer cited. Answers are checked before they are shown, chat bots let you set up different instructions and models for different uses, and past conversations are listed in a History screen. Requires the Vector Embeddings feature, an AI provider, WordPress 7.0+, and ElasticPress 5.3.7+.
 
 ### AI Search Summary
 

@@ -344,7 +344,7 @@ class TestVectorEmbeddingsReuse extends \WP_UnitTestCase {
 		$this->embedding_calls = [];
 		$this->mget_requests   = [];
 
-		// ElasticPress 5.4+ fires this in bulk_index(); fired here so the test also runs on older versions.
+		// ElasticPress 5.3.7+ fires this in bulk_index(); fired here so the test also runs on older versions.
 		do_action( 'ep_pre_prepare_documents', $post_ids, 'post' );
 		Indexables::factory()->get( 'post' )->bulk_index( $post_ids );
 
