@@ -353,7 +353,11 @@ class TestSemanticSearchChunks extends \WP_UnitTestCase {
 
 		$this->assertSame( $target['text'], $matched[0]['text'] );
 		$this->assertSame( 'content', $matched[0]['type'] );
-		$this->assertCount( min( 3, count( $chunks ) ), $matched );
+		// Elasticsearch 8.11 and 8.12 return only the best chunk of each post: see get_chunks_inner_hits().
+		$this->assertCount(
+			version_compare( Elasticsearch::factory()->get_elasticsearch_version(), '8.13', '<' ) ? 1 : min( 3, count( $chunks ) ),
+			$matched
+		);
 		$this->assertArrayNotHasKey( 'chunks', $documents[0] );
 
 		$passages = ( new Pipeline() )->to_passages( $query->posts );
