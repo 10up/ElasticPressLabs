@@ -43,7 +43,7 @@ Please report security bugs found in the source code of the ElasticPress Labs pl
 
 == Changelog ==
 
-= 2.6.0 - 2026-XX-XX =
+= 2.6.0 - 2026-12-14 =
 
 **Note that this release bumps the minimum required WordPress version to 6.2.** AI Chat and the "Test connection" buttons need ElasticPress 5.3.7 or later (AI Chat also needs WordPress 7.0). On older ElasticPress versions, AI Chat reports that it needs 5.3.7 and stays off, and the "Test connection" buttons do not show. Vector Embeddings works on older versions too, but looks up the stored vectors of a batch with one request per post.
 
@@ -68,6 +68,10 @@ __Changed:__
 * [Semantic Search] Post search results no longer include the Vector Embeddings chunks in `_source`. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Geo Location] The address autocomplete uses Google Places API (New). Sites that already have a Google Maps API key keep Places API (Legacy) until they test their key and switch in the Geo Location settings. Props [@Sidsector9](https://github.com/Sidsector9) and [@felipeelia](https://github.com/felipeelia).
 * [Vector Embeddings] The settings page requires the ElasticPress capability (`vector_embeddings` context of `ep_capability`) instead of `manage_options`, the same as the REST route that saves its settings. Props [@felipeelia](https://github.com/felipeelia).
+* [AI Search Summary] Only replies in the expected format are shown, with only formatting tags and links to the site kept in them, and only posts of the site that anyone can view are listed as sources. Props [@felipeelia](https://github.com/felipeelia).
+* [AI Search Summary] The REST API endpoint no longer accepts search vectors and limits the length of the search term, and searches with characters such as `&` and `#` are no longer cut short. Props [@felipeelia](https://github.com/felipeelia).
+* [External Content] The setting and the documentation say to only list meta fields that untrusted users cannot edit. Props [@felipeelia](https://github.com/felipeelia).
+* The Status Report only shows the last characters of the API keys saved in feature settings. Props [@felipeelia](https://github.com/felipeelia).
 
 __Fixed:__
 
@@ -85,6 +89,8 @@ __Fixed:__
 * [Co-Authors Plus] `false` was added to the synced taxonomies when the `author` taxonomy was not registered. Props [@felipeelia](https://github.com/felipeelia).
 * [Users] PHP warning when the `ep_wp_query_search_cached_users` filter returned users. Props [@felipeelia](https://github.com/felipeelia).
 * [Users] Searches for a URL or domain matched unrelated users that only shared a term such as `https` or a path segment. Props [@Sidsector9](https://github.com/Sidsector9) and [@felipeelia](https://github.com/felipeelia).
+* [Users] Queries with the `who`, `has_published_posts`, or `capability` arguments returned users they should not, and users deleted with WP-CLI or cron stayed in the index. Props [@felipeelia](https://github.com/felipeelia).
+* [Users] Searches that included the `ID` column failed, and the `deleted` field of user documents had the value of `spam`. Props [@felipeelia](https://github.com/felipeelia).
 * [AI Search Summary] Failures were not counted, some valid searches were refused, and the block stayed empty when the request failed. Props [@felipeelia](https://github.com/felipeelia).
 * Requests to AI services stayed in memory for the whole process, for the query log, even when query logging was off. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 
@@ -102,7 +108,10 @@ __Developer:__
 * [Semantic Search] New `ep_semantic_search_matched_chunks` and `ep_semantic_search_matched_chunk_types` filters. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Search Algorithm] Search algorithms with a public `$hidden` property set to `true` stay registered but are not offered on the Search Algorithm feature, and the new `ep_labs_search_algorithm_hidden` filter hides or shows one. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
 * [Geo Location] New `epLabs.GeoLocation.cookieNotStored` JavaScript action. Props [@felipeelia](https://github.com/felipeelia).
+* [AI Search Summary] New `ep_ai_search_summary_allowed_html`, `ep_ai_search_summary_is_link_allowed`, and `ep_ai_search_summary_max_search_term_length` filters. Props [@felipeelia](https://github.com/felipeelia).
+* [Users] New `ep_user_unsupported_query_args` filter. Props [@felipeelia](https://github.com/felipeelia).
 * New `ep_labs_connection_test_url_allowed` and `ep_labs_connection_test_interval` filters. Props [@felipeelia](https://github.com/felipeelia) and [@tott](https://github.com/tott).
+* New `ep_labs_status_report_is_sensitive_setting` filter. Props [@felipeelia](https://github.com/felipeelia).
 * The e2e setup builds ElasticPress with the Node version in its `.nvmrc`. Props [@felipeelia](https://github.com/felipeelia).
 * The e2e WP-CLI wrapper no longer loads the wp-env config, and calls api.wordpress.org, on every command. Props [@felipeelia](https://github.com/felipeelia).
 * Stop e2e jobs that run longer than 60 minutes. Props [@felipeelia](https://github.com/felipeelia).
