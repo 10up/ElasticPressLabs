@@ -333,6 +333,10 @@ add_filter( 'ep_labs_connection_test_url_allowed', 'epl_chat_e2e_allow_mock_rera
 // Tests click Test connection several times in a row: no wait between them.
 add_filter( 'ep_labs_connection_test_interval', '__return_zero' );
 
+// One run of the Chat specs asks more questions than the default hourly limit, and deleting
+// conversations does not reset it. The limit's own tests are in PHPUnit; 0 means no limit.
+add_filter( 'ep_chat_max_questions_per_hour', '__return_zero' );
+
 /**
  * Optional mock of the embeddings API for e2e: a fixed vector of the requested size per input,
  * so inserted posts are indexed (with chunks) without an API key.
