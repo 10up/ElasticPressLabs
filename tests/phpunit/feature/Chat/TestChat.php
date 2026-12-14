@@ -242,6 +242,34 @@ class TestChat extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The Ask screen gets the hosts of this site, in lowercase and once each: a link in an
+	 * answer to any other host is marked as external. The filter can add hosts.
+	 *
+	 * @group chat
+	 */
+	public function test_site_hosts() {
+		update_option( 'home', 'https://WWW.Example.ORG' );
+		update_option( 'siteurl', 'https://wp.example.org/wp' );
+
+		$method = new \ReflectionMethod( Admin::class, 'get_site_hosts' );
+		$method->setAccessible( true );
+
+		$this->assertSame( [ 'www.example.org', 'wp.example.org' ], $method->invoke( new Admin() ) );
+
+		$add_host = function ( $hosts ) {
+			$hosts[] = 'cdn.example.org';
+			return $hosts;
+		};
+		add_filter( 'ep_chat_site_hosts', $add_host );
+
+		$hosts = $method->invoke( new Admin() );
+
+		remove_filter( 'ep_chat_site_hosts', $add_host );
+
+		$this->assertSame( [ 'www.example.org', 'wp.example.org', 'cdn.example.org' ], $hosts );
+	}
+
+	/**
 	 * Test that the generate-text filter can short-circuit the client.
 	 *
 	 * @group chat

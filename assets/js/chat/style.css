@@ -464,6 +464,13 @@
 	margin-bottom: 0;
 }
 
+.ep-ai-chat-markdown__external-icon {
+	display: inline-block;
+	font-size: 0.85em;
+	margin-left: 2px;
+	text-decoration: none;
+}
+
 .ep-ai-chat-markdown p,
 .ep-ai-chat-markdown li {
 	font-size: inherit;
@@ -494,6 +501,12 @@
 
 .ep-ai-chat-markdown li {
 	margin: 0 0 4px;
+}
+
+/* Plain-text fallback for an answer: keep its line breaks. */
+.ep-ai-chat-markdown--plain p {
+	overflow-wrap: anywhere;
+	white-space: pre-line;
 }
 
 .ep-ai-chat-markdown li > p,
