@@ -101,10 +101,15 @@ class ExternalContent extends Feature {
 			$weighting_dashboard_url
 		);
 
+		$trust_text = __(
+			'ElasticPress reads whatever path or URL is stored in these fields, including files and addresses only this server can reach. Anyone who can edit a post can change its custom fields, so only list fields that untrusted users cannot edit, such as fields whose name starts with an underscore (<code>_</code>).',
+			'elasticpress-labs'
+		);
+
 		$this->settings_schema = [
 			[
 				'default' => '',
-				'help'    => '<p>' . $help_text . '</p>',
+				'help'    => '<p>' . $help_text . '</p><p>' . $trust_text . '</p>',
 				'key'     => 'meta_fields',
 				'label'   => __( 'Meta fields with external URLs', 'elasticpress-labs' ),
 				'type'    => 'textarea',

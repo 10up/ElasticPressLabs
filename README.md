@@ -41,6 +41,8 @@ If using the Co-Authors Plus plugin and the Protected Content feature, enable th
 
 List meta keys containing a path or a URL, and ElasticPress will index the content of that path or URL. For example, for a meta key called `meta_key` with `https://wordpress.org/news/wp-json/wp/v2/posts/16837` as its value, the JSON returned by that REST API endpoint will be indexed in a meta key called `ep_external_content_meta_key`.
 
+ElasticPress reads whatever path or URL is stored in the listed meta keys, including files and addresses only the server can reach. Anyone who can edit a post can change its custom fields, so only list meta keys that untrusted users cannot edit, such as keys that start with an underscore (`_`).
+
 ### Geo Location
 
 Allow users to search for posts based on their location. Optionally, set a Google Maps API key and easily store coordinates related to your content.
