@@ -33,7 +33,7 @@ import {
 	requestTimeoutMs,
 	todayLabel,
 } from './config';
-import { pollChat } from './poll';
+import { CONNECTION_LOST, pollChat } from './poll';
 import { ACTIVE_STATUSES, hasNoSources, toCardStatus } from './status';
 
 /**
@@ -301,6 +301,17 @@ const fallbackContent = (status, content) => {
 };
 
 /**
+ * The AI provider's own message for a failed answer. The server only sends it to users who can
+ * manage chat bots.
+ *
+ * @param {object|undefined} payload Answer payload (stored or REST): `provider_error`.
+ * @param {string} status Card status.
+ * @returns {string} Empty when there is none.
+ */
+const toProviderError = (payload, status) =>
+	status === 'error' && typeof payload?.provider_error === 'string' ? payload.provider_error : '';
+
+/**
  * An assistant message's fields for a finished answer (stored, polled, or a sync reply).
  *
  * @param {object|undefined} payload Answer payload: `hits`, `provenance`, `refusal`, `clarify`, `search`, `models`, `intent`, `instructions`.
@@ -322,6 +333,7 @@ const toAnswerFields = (payload, status, content, question) => {
 		refusal: toRefusal(payload),
 		clarifyOptions: toClarifyOptions(payload, card),
 		details: toDetails(payload, question),
+		providerError: toProviderError(payload, card),
 	};
 };
 
@@ -329,13 +341,15 @@ const toAnswerFields = (payload, status, content, question) => {
  * An assistant message's fields for a failed answer.
  *
  * @param {string} content What went wrong.
+ * @param {string} [providerError] The AI provider's own message, which only bot managers get.
  * @returns {object}
  */
-const toErrorFields = (content) => ({
+const toErrorFields = (content, providerError = '') => ({
 	content,
 	status: 'error',
 	slow: false,
 	citations: [],
+	providerError: typeof providerError === 'string' ? providerError : '',
 });
 
 /**
@@ -701,7 +715,12 @@ const AskScreen = () => {
 						setMessages,
 						lastAssistantId,
 						toErrorFields(
-							__('The assistant could not generate a reply.', 'elasticpress-labs'),
+							error?.name === CONNECTION_LOST
+								? error.message
+								: __(
+										'The assistant could not generate a reply.',
+										'elasticpress-labs',
+									),
 						),
 					);
 				} finally {
@@ -939,14 +958,22 @@ const AskScreen = () => {
 				return;
 			}
 
+			// A timeout aborts the request, and the browser's abort message means nothing to the
+			// reader. The server may still finish the answer.
 			const fallback = timedOut
-				? error?.message || __('The request timed out. Try again.', 'elasticpress-labs')
+				? __(
+						'The request timed out. The answer may still appear in History; try again later.',
+						'elasticpress-labs',
+					)
 				: __('The assistant could not generate a reply.', 'elasticpress-labs');
 
 			patchMessage(
 				setMessages,
 				assistantId,
-				toErrorFields(error?.message && !timedOut ? error.message : fallback),
+				toErrorFields(
+					error?.message && !timedOut ? error.message : fallback,
+					timedOut ? '' : error?.data?.provider_error,
+				),
 			);
 		} finally {
 			window.clearTimeout(timeoutId);

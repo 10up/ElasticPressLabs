@@ -385,6 +385,150 @@ test.describe('Chat Feature', { tag: '@chat' }, () => {
 		await expect(loggedInPage.getByText('Searching sources…')).toHaveCount(0);
 	});
 
+	test('Ask screen keeps polling through server errors, and says when the connection is lost', async ({
+		loggedInPage,
+	}) => {
+		await maybeEnableFeature('vector_embeddings');
+		await maybeEnableFeature('chat');
+		await deleteAllChatBots();
+		await ensureChatBot('Async', 'wp_async');
+		await goToAdminPage(loggedInPage, 'admin.php?page=ep-ai-chat');
+
+		await loggedInPage.evaluate(() => {
+			if (window.epChat) {
+				window.epChat.pollIntervalMs = 50;
+				window.epChat.pollRetryMs = 1000;
+			}
+		});
+
+		let questionId = 9910;
+		let gets = 0;
+		let recovers = true;
+
+		await mockChatRest(loggedInPage, async (route) => {
+			const method = route.request().method();
+
+			if (method === 'POST') {
+				questionId += 1;
+				gets = 0;
+				await route.fulfill({
+					status: 202,
+					contentType: 'application/json',
+					body: JSON.stringify({
+						ep_chat_id: 371210,
+						question_id: questionId,
+						status: 'queued',
+						mode: 'async',
+						runner: 'wp_async',
+					}),
+				});
+				return;
+			}
+
+			if (method !== 'GET') {
+				await route.continue();
+				return;
+			}
+
+			gets += 1;
+
+			// A proxy error page, then (if it recovers) the answer.
+			if (!recovers || gets <= 2) {
+				await route.fulfill({
+					status: 502,
+					contentType: 'text/html',
+					body: '<html><body>Bad gateway</body></html>',
+				});
+				return;
+			}
+
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					ep_chat_id: 371210,
+					title: 'What is ElasticPress?',
+					turns: [
+						{
+							id: questionId,
+							role: 'user',
+							content: 'What is ElasticPress?',
+							status: 'done',
+							payload: [],
+						},
+						{
+							id: questionId + 100,
+							role: 'assistant',
+							content: 'ElasticPress is a WordPress search plugin.',
+							status: 'done',
+							payload: { hits: [] },
+						},
+					],
+				}),
+			});
+		});
+
+		await loggedInPage.getByRole('textbox', { name: 'Question' }).fill('What is ElasticPress?');
+		await loggedInPage.getByRole('button', { name: 'Ask', exact: true }).click();
+
+		await expect(
+			loggedInPage.getByText('ElasticPress is a WordPress search plugin.'),
+		).toBeVisible();
+		expect(gets).toBe(3);
+		await expect(loggedInPage.locator('.ep-ai-chat-message--error')).toHaveCount(0);
+
+		// A server that stays down: polling stops after `pollRetryMs` and says why.
+		recovers = false;
+
+		await loggedInPage.getByRole('textbox', { name: 'Question' }).fill('And what is it for?');
+		await loggedInPage.getByRole('button', { name: 'Ask', exact: true }).click();
+
+		await expect(
+			loggedInPage.getByText(
+				'Lost the connection. The answer may still arrive: reopen the conversation later.',
+			),
+		).toBeVisible();
+		expect(gets).toBeGreaterThan(1);
+	});
+
+	test('Ask screen shows its own message when the request times out', async ({
+		loggedInPage,
+	}) => {
+		await maybeEnableFeature('vector_embeddings');
+		await maybeEnableFeature('chat');
+		await deleteAllChatBots();
+		await ensureChatBot('Sync', 'sync');
+
+		// The 55-second request timer runs on a fake clock.
+		await loggedInPage.clock.install();
+		await goToAdminPage(loggedInPage, 'admin.php?page=ep-ai-chat');
+
+		let posted = false;
+
+		await mockChatRest(loggedInPage, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+
+			// The reply never comes.
+			posted = true;
+		});
+
+		await loggedInPage.getByRole('textbox', { name: 'Question' }).fill('What is ElasticPress?');
+		await loggedInPage.getByRole('button', { name: 'Ask', exact: true }).click();
+		await expect.poll(() => posted).toBe(true);
+
+		await loggedInPage.clock.fastForward(56000);
+
+		await expect(
+			loggedInPage.getByText(
+				'The request timed out. The answer may still appear in History; try again later.',
+			),
+		).toBeVisible();
+		await expect(loggedInPage.getByText(/aborted/i)).toHaveCount(0);
+	});
+
 	test('Ask screen restores a stored thread from the chat query arg', async ({
 		loggedInPage,
 	}) => {

@@ -390,6 +390,13 @@
 	padding: 0;
 }
 
+.ep-ai-chat-message__provider-error {
+	color: var(--ep-ai-chat-color-muted);
+	font-size: 13px;
+	margin: 6px 0 0;
+	overflow-wrap: anywhere;
+}
+
 .ep-ai-chat-message__fallback {
 	color: var(--ep-ai-chat-color-muted);
 	font-size: 13px;

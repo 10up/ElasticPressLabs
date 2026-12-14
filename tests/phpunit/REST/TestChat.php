@@ -302,7 +302,87 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 
 		$this->assertCount( 2, $loaded['turns'] );
 		$this->assertSame( Storage::STATUS_ERROR, $loaded['turns'][1]['status'] );
-		$this->assertSame( 'No model', $loaded['turns'][1]['content'] );
+		$this->assertSame( 'The assistant could not generate a reply.', $loaded['turns'][1]['content'] );
+		$this->assertSame( 'No model', $loaded['turns'][1]['payload']['provider_error'] );
+	}
+
+	/**
+	 * The AI provider's own error message is only for users who can manage chat bots, next to
+	 * the general message everyone gets: in the reply of a sync bot, and in the stored conversation.
+	 *
+	 * @group rest
+	 * @group chat
+	 */
+	public function test_provider_error_needs_bot_management() {
+		$bot     = $this->create_bot();
+		$post_id = $this->factory()->post->create( [ 'post_title' => 'ElasticPress Guide' ] );
+		$secret  = 'Network error occurred while sending request to https://gateway.internal:8443/v1/chat: timeout';
+
+		( new Storage() )->register_post_type();
+
+		add_filter(
+			'ep_chat_retrieve',
+			static function () use ( $post_id ) {
+				return [ get_post( $post_id ) ];
+			}
+		);
+		add_filter(
+			'ep_chat_generate_text',
+			static function () use ( $secret ) {
+				return new \WP_Error( 'prompt_network_error', $secret );
+			}
+		);
+
+		$ask = function () use ( $bot ) {
+			$request = new \WP_REST_Request( 'POST', '/elasticpress-labs/v1/chat' );
+			$request->set_param( 'question', 'What is ElasticPress?' );
+			$request->set_param( 'bot_id', $bot['id'] );
+
+			return $this->controller->create_reply( $request );
+		};
+
+		$this->login_as_role( 'editor' );
+
+		$this->assertFalse( Capabilities::current_user_can( Capabilities::MANAGE_BOTS ) );
+
+		$error = $ask();
+
+		$this->assertWPError( $error );
+		$this->assertSame( 'prompt_network_error', $error->get_error_code() );
+		$this->assertSame( 'The assistant could not generate a reply.', $error->get_error_message() );
+		$this->assertSame( 502, $error->get_error_data()['status'] );
+		$this->assertStringNotContainsString( 'gateway.internal', wp_json_encode( [ $error->get_error_message(), $error->get_error_data() ] ) );
+
+		$ep_chat_id = (int) $error->get_error_data()['ep_chat_id'];
+		$get        = new \WP_REST_Request( 'GET', '/elasticpress-labs/v1/chat/' . $ep_chat_id );
+		$get->set_param( 'ep_chat_id', $ep_chat_id );
+
+		$stored = $this->controller->get_item( $get );
+
+		$this->assertSame( 'The assistant could not generate a reply.', $stored['turns'][1]['content'] );
+		$this->assertStringNotContainsString( 'gateway.internal', wp_json_encode( $stored ) );
+
+		// A bot manager reads the same conversation, and asks.
+		$admin = $this->authenticate_chat_user();
+		wp_update_post(
+			[
+				'ID'          => $ep_chat_id,
+				'post_author' => $admin,
+			]
+		);
+
+		$this->assertTrue( Capabilities::current_user_can( Capabilities::MANAGE_BOTS ) );
+
+		$stored = $this->controller->get_item( $get );
+
+		$this->assertSame( 'The assistant could not generate a reply.', $stored['turns'][1]['content'] );
+		$this->assertSame( $secret, $stored['turns'][1]['payload']['provider_error'] );
+
+		$error = $ask();
+
+		$this->assertWPError( $error );
+		$this->assertSame( 'The assistant could not generate a reply.', $error->get_error_message() );
+		$this->assertSame( $secret, $error->get_error_data()['provider_error'] );
 	}
 
 	/**

@@ -22,6 +22,43 @@ const sleep = (ms) =>
 	});
 
 /**
+ * Name of the error thrown when polling keeps failing to reach the server.
+ *
+ * @type {string}
+ */
+export const CONNECTION_LOST = 'ConnectionLostError';
+
+/**
+ * Longest wait between polls while the server cannot be reached.
+ *
+ * @type {number}
+ */
+const MAX_RETRY_INTERVAL = 30000;
+
+/**
+ * Whether a failed poll may work if tried again: no connection, a reply that is not JSON (a
+ * proxy error page), too many requests, or a server error. Other errors (no access, not found)
+ * will not change.
+ *
+ * @param {object} error The apiFetch error.
+ * @returns {boolean}
+ */
+const isTransientError = (error) => {
+	if (error?.name === 'AbortError') {
+		return false;
+	}
+
+	const status = Number(error?.data?.status);
+
+	return (
+		error?.code === 'fetch_error' ||
+		error?.code === 'invalid_json' ||
+		status === 429 ||
+		status >= 500
+	);
+};
+
+/**
  * Find the question turn in a stored conversation.
  *
  * @param {Array} turns Storage turns.
@@ -63,6 +100,11 @@ const findAnswerTurn = (turns, questionId) => {
  * ceiling, `onSlow` fires once and polling continues: a slow job that is
  * still working is allowed to finish.
  *
+ * A poll that fails for a reason that may pass (see isTransientError()) is
+ * tried again, waiting longer each time, while the job keeps running on the
+ * server. After `pollRetryMs` of failures in a row, polling stops with a
+ * CONNECTION_LOST error.
+ *
  * @param {object} args Poll args.
  * @param {number} args.epChatId Conversation ID.
  * @param {number} args.questionId Question comment ID.
@@ -76,9 +118,12 @@ export const pollChat = async ({ epChatId, questionId, signal, onProgress, onSlo
 	const settings = window.epChat || {};
 	const interval = Number(settings.pollIntervalMs) > 0 ? Number(settings.pollIntervalMs) : 2000;
 	const slowAfter = Number(settings.pollTimeoutMs) > 0 ? Number(settings.pollTimeoutMs) : 300000;
+	const retryFor = Number(settings.pollRetryMs) > 0 ? Number(settings.pollRetryMs) : 120000;
 	// eslint-disable-next-line @wordpress/no-unused-vars-before-return -- The slow clock starts before the first poll.
 	const started = Date.now();
 	let slow = false;
+	let failingSince = 0;
+	let failures = 0;
 
 	/* Sequential polls must wait for each GET before the next. */
 	/* eslint-disable no-await-in-loop */
@@ -89,10 +134,39 @@ export const pollChat = async ({ epChatId, questionId, signal, onProgress, onSlo
 			throw aborted;
 		}
 
-		const response = await apiFetch({
-			path: `${chatEndpoint}/${epChatId}`,
-			signal,
-		});
+		let response;
+
+		try {
+			response = await apiFetch({
+				path: `${chatEndpoint}/${epChatId}`,
+				signal,
+			});
+		} catch (error) {
+			if (!isTransientError(error)) {
+				throw error;
+			}
+
+			failingSince = failingSince || Date.now();
+			failures += 1;
+
+			if (Date.now() - failingSince >= retryFor) {
+				const lost = new Error(
+					__(
+						'Lost the connection. The answer may still arrive: reopen the conversation later.',
+						'elasticpress-labs',
+					),
+				);
+				lost.name = CONNECTION_LOST;
+				throw lost;
+			}
+
+			await sleep(Math.min(interval * 2 ** failures, MAX_RETRY_INTERVAL));
+			// eslint-disable-next-line no-continue -- Poll again; the rest of the loop needs a response.
+			continue;
+		}
+
+		failingSince = 0;
+		failures = 0;
 		const question = findQuestionTurn(response?.turns, questionId);
 		const answer = findAnswerTurn(response?.turns, questionId);
 		const status = question?.status || answer?.status || '';

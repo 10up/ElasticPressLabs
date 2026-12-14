@@ -593,6 +593,15 @@ export default ({
 							/>
 						) : null}
 						<div className="ep-ai-chat-message__content">{body}</div>
+						{message.status === 'error' && message.providerError ? (
+							<p className="ep-ai-chat-message__provider-error">
+								{sprintf(
+									/* translators: %s: error message of the AI provider */
+									__('The AI provider said: %s', 'elasticpress-labs'),
+									message.providerError,
+								)}
+							</p>
+						) : null}
 						{details && usedFallbackSearch(message) ? (
 							<p className="ep-ai-chat-message__fallback">
 								{__(

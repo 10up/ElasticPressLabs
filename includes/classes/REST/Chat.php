@@ -15,6 +15,7 @@ use ElasticPressLabs\Feature\Chat\Jobs\Admission;
 use ElasticPressLabs\Feature\Chat\Jobs\Dispatcher;
 use ElasticPressLabs\Feature\Chat\Jobs\Job_Handle;
 use ElasticPressLabs\Feature\Chat\Jobs\Reaper;
+use ElasticPressLabs\Feature\Chat\Pipeline;
 use ElasticPressLabs\Feature\Chat\Storage;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -213,7 +214,7 @@ class Chat {
 			return $payload;
 		}
 
-		unset( $payload['models'], $payload['intent'], $payload['instructions'] );
+		unset( $payload['models'], $payload['intent'], $payload['instructions'], $payload[ Pipeline::PROVIDER_ERROR ] );
 
 		if ( is_array( $payload['search'] ?? null ) ) {
 			unset( $payload['search']['generated_query'], $payload['search']['fallback_error'] );
@@ -327,7 +328,7 @@ class Chat {
 		);
 
 		if ( is_wp_error( $handle ) ) {
-			return $handle;
+			return self::present_error( $handle );
 		}
 
 		if ( ! $handle instanceof Job_Handle ) {
@@ -352,6 +353,30 @@ class Chat {
 		}
 
 		return new \WP_REST_Response( $handle->to_rest(), 202 );
+	}
+
+	/**
+	 * An error for who asked: the AI provider's own message, in the data of the error, is only
+	 * for who can manage chat bots. The message is the general one for everyone, as in the
+	 * stored answer.
+	 *
+	 * @param \WP_Error $error Error of the pipeline.
+	 * @return \WP_Error
+	 */
+	public static function present_error( \WP_Error $error ): \WP_Error {
+		$data = $error->get_error_data();
+
+		if ( ! is_array( $data ) || ! array_key_exists( Pipeline::PROVIDER_ERROR, $data ) ) {
+			return $error;
+		}
+
+		if ( Capabilities::current_user_can( Capabilities::MANAGE_BOTS ) ) {
+			return $error;
+		}
+
+		unset( $data[ Pipeline::PROVIDER_ERROR ] );
+
+		return new \WP_Error( $error->get_error_code(), $error->get_error_message(), $data );
 	}
 
 	/**

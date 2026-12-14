@@ -296,11 +296,16 @@ class Job_Processor {
 			$message = __( 'The assistant could not generate a reply.', 'elasticpress-labs' );
 		}
 
+		$data    = $error->get_error_data();
+		$payload = is_array( $data ) && ! empty( $data[ Pipeline::PROVIDER_ERROR ] )
+			? [ Pipeline::PROVIDER_ERROR => (string) $data[ Pipeline::PROVIDER_ERROR ] ]
+			: [];
+
 		$answer_id = $storage->complete_question(
 			(int) $ids['ep_chat_id'],
 			(int) $ids['question_id'],
 			$message,
-			[],
+			$payload,
 			Storage::STATUS_ERROR
 		);
 
