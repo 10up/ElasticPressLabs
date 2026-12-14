@@ -9,6 +9,7 @@
 namespace ElasticPressLabsTest;
 
 use ElasticPressLabs\Feature\Chat\Bots;
+use ElasticPressLabs\Feature\Chat\Capabilities;
 use ElasticPressLabs\Feature\Chat\Export;
 use ElasticPressLabs\Feature\Chat\History;
 use ElasticPressLabs\Feature\Chat\Storage;
@@ -91,13 +92,88 @@ class TestChatExport extends BaseTestCase {
 	}
 
 	/**
+	 * Users who cannot manage chat bots get the export without the technical details of the
+	 * answers (the models, the instructions, what question intent read, the generated query),
+	 * as in the Ask screen. The rest of the answer is the same.
+	 *
+	 * @group chat
+	 */
+	public function test_technical_details_need_bot_management() {
+		$this->login_as( 'editor' );
+
+		$accepted = $this->storage->accept_question( 'What share of adults use TikTok?' );
+
+		$this->storage->complete_question(
+			$accepted['ep_chat_id'],
+			$accepted['question_id'],
+			'About 37% of adults use TikTok.',
+			[
+				'models'       => [ 'answer' => 'fixture-ai::fixture-large' ],
+				'instructions' => [
+					'source' => 'bot',
+					'hash'   => 'abc123',
+				],
+				'intent'       => [
+					'kind'  => 'question',
+					'model' => 'fixture-ai::fixture-small',
+				],
+				'search'       => [
+					'query'           => 'What share of U.S. adults use TikTok?',
+					'algorithm'       => '3.5',
+					'fallback'        => 'es_error',
+					'fallback_error'  => 'ep_chat_retrieve_failed',
+					'generated_query' => [ 'query' => [ 'match_all' => [] ] ],
+				],
+				'clarify'      => [
+					'prompt'  => 'Which year?',
+					'options' => [ '2025', '2026' ],
+					'model'   => 'fixture-ai::fixture-small',
+				],
+			]
+		);
+
+		$this->assertFalse( Capabilities::current_user_can( Capabilities::MANAGE_BOTS ) );
+
+		$answer = $this->export()['conversations'][0]['turns'][1];
+
+		$this->assertSame( 'About 37% of adults use TikTok.', $answer['text'] );
+		$this->assertNull( $answer['models'] );
+		$this->assertNull( $answer['instructions'] );
+		$this->assertNull( $answer['intent'] );
+		$this->assertSame(
+			[
+				'query'     => 'What share of U.S. adults use TikTok?',
+				'algorithm' => '3.5',
+				'fallback'  => 'es_error',
+			],
+			$answer['search']
+		);
+		$this->assertStringNotContainsString( 'fixture-ai', wp_json_encode( $answer ) );
+
+		// With the capability, the same export has them.
+		wp_get_current_user()->add_cap( Capabilities::get( Capabilities::MANAGE_BOTS ) );
+
+		$answer = $this->export()['conversations'][0]['turns'][1];
+
+		$this->assertSame( [ 'answer' => 'fixture-ai::fixture-large' ], $answer['models'] );
+		$this->assertSame( 'abc123', $answer['instructions']['hash'] );
+		$this->assertSame( 'question', $answer['intent']['kind'] );
+		$this->assertSame( 'ep_chat_retrieve_failed', $answer['search']['fallback_error'] );
+		$this->assertArrayHasKey( 'generated_query', $answer['search'] );
+	}
+
+	/**
 	 * The envelope, a conversation, its question and answer, and nothing an audit does not need.
 	 *
 	 * @group chat
 	 */
 	public function test_shape() {
 		$user_id = $this->login_as( 'editor' );
-		$bot_id  = ( new Bots() )->create( 'Researcher', Bots::MODE_SYNC );
+
+		// The technical details of the answers are for who can manage chat bots.
+		wp_get_current_user()->add_cap( Capabilities::get( Capabilities::MANAGE_BOTS ) );
+
+		$bot_id = ( new Bots() )->create( 'Researcher', Bots::MODE_SYNC );
 
 		$accepted = $this->storage->accept_question( 'What share of adults use TikTok?' );
 		update_comment_meta( $accepted['question_id'], Storage::META_BOT_ID, $bot_id );
