@@ -138,7 +138,7 @@ class Export {
 				'post__in' => $ids,
 				'type__in' => [ Storage::COMMENT_TYPE_QUESTION, Storage::COMMENT_TYPE_ANSWER ],
 				// Turns of a trashed conversation are `post-trashed`.
-				'status'   => [ 'approve', 'post-trashed' ],
+				'status'   => [ Storage::TURN_STATUS, 'post-trashed' ],
 				'orderby'  => 'comment_ID',
 				'order'    => 'ASC',
 			]

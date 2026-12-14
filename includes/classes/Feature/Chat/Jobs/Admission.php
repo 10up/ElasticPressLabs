@@ -218,7 +218,7 @@ class Admission {
 
 		foreach ( $this->get_in_flight( $user_id ) as $comment ) {
 			// A question in a trashed conversation still counts for the cap, but is not joined.
-			if ( '1' !== (string) $comment->comment_approved ) {
+			if ( Storage::TURN_STATUS !== (string) $comment->comment_approved ) {
 				continue;
 			}
 
@@ -512,7 +512,7 @@ class Admission {
 			[
 				'post_id' => $ep_chat_id,
 				'type'    => Storage::COMMENT_TYPE_QUESTION,
-				'status'  => 'approve',
+				'status'  => Storage::TURN_STATUS,
 				'count'   => true,
 			]
 		);

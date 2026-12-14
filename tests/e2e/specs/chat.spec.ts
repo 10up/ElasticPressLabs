@@ -1570,7 +1570,7 @@ test.describe('Chat Feature', { tag: '@chat' }, () => {
 
 		const output = await wpCliEval(`
 			$ids = get_posts( array( 'post_type' => 'ep_chat', 'post_status' => 'any', 'posts_per_page' => -1, 'fields' => 'ids' ) );
-			echo 'conversations=' . count( $ids ) . ';questions=' . get_comments( array( 'post_id' => (int) ( $ids[0] ?? 0 ), 'type' => 'ep_chat_question', 'count' => true ) ) . ';id=' . (int) ( $ids[0] ?? 0 );
+			echo 'conversations=' . count( $ids ) . ';questions=' . get_comments( array( 'post_id' => (int) ( $ids[0] ?? 0 ), 'type' => 'ep_chat_question', 'status' => 'ep-chat', 'count' => true ) ) . ';id=' . (int) ( $ids[0] ?? 0 );
 		`);
 
 		expect(String(output)).toContain('conversations=1;questions=2');

@@ -130,7 +130,7 @@ class TestChatReaper extends \WP_UnitTestCase {
 			[
 				'parent' => $question_id,
 				'type'   => Storage::COMMENT_TYPE_ANSWER,
-				'status' => 'approve',
+				'status' => Storage::TURN_STATUS,
 			]
 		);
 	}

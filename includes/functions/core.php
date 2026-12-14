@@ -31,6 +31,9 @@ function setup() {
 
 	add_filter( 'ep_feature_groups', $n( 'add_feature_groups' ) );
 
+	// Chat conversations stay stored when the feature is off: their turns are always kept out of comments.
+	( new \ElasticPressLabs\Feature\Chat\Storage() )->protect_turns();
+
 	do_action( 'elasticpress_labs_loaded' );
 
 	setup_updater();

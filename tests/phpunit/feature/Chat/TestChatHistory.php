@@ -264,6 +264,7 @@ class TestChatHistory extends \WP_UnitTestCase {
 			[
 				'post_id' => $ep_chat_id,
 				'type'    => Storage::COMMENT_TYPE_QUESTION,
+				'status'  => Storage::TURN_STATUS,
 				'search'  => $text,
 			]
 		);
@@ -339,6 +340,7 @@ class TestChatHistory extends \WP_UnitTestCase {
 				[
 					'parent' => $first['question_id'],
 					'type'   => Storage::COMMENT_TYPE_ANSWER,
+					'status' => Storage::TURN_STATUS,
 				]
 			)[0]->comment_content
 		);
