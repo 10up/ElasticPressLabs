@@ -61,6 +61,61 @@ class User extends Indexable {
 	}
 
 	/**
+	 * Check if Elasticsearch should answer a user query.
+	 *
+	 * A query using an argument that is not supported here goes to the database: Elasticsearch
+	 * would ignore the argument and return users the query was meant to leave out.
+	 *
+	 * @since 2.6.0
+	 * @param \WP_User_Query $query User query.
+	 * @return bool
+	 */
+	public function elasticpress_enabled( $query ) {
+		if ( $query instanceof WP_User_Query && ! empty( $this->get_unsupported_query_args( $query ) ) ) {
+			return false;
+		}
+
+		return parent::elasticpress_enabled( $query );
+	}
+
+	/**
+	 * Get the arguments a user query uses that Elasticsearch does not support.
+	 *
+	 * @since 2.6.0
+	 * @param WP_User_Query $query User query.
+	 * @return string[]
+	 */
+	public function get_unsupported_query_args( WP_User_Query $query ): array {
+		/**
+		 * Filter the `WP_User_Query` arguments that are not supported in Elasticsearch. A query
+		 * using any of them is answered by the database.
+		 *
+		 * Remove an argument from this list only if your code adds support for it, for example
+		 * via the `ep_user_formatted_args` filter.
+		 *
+		 * @since 2.6.0
+		 * @hook ep_user_unsupported_query_args
+		 * @param {string[]}      $args  Argument names.
+		 * @param {WP_User_Query} $query User query.
+		 * @return {string[]} New argument names.
+		 */
+		$unsupported = (array) apply_filters(
+			'ep_user_unsupported_query_args',
+			[ 'who', 'has_published_posts', 'capability', 'capability__in', 'capability__not_in' ],
+			$query
+		);
+
+		return array_values(
+			array_filter(
+				$unsupported,
+				static function ( $arg ) use ( $query ) {
+					return ! empty( $query->query_vars[ $arg ] );
+				}
+			)
+		);
+	}
+
+	/**
 	 * Format query vars into ES query
 	 *
 	 * @param  array          $query_vars WP_User_Query args.
@@ -363,12 +418,8 @@ class User extends Indexable {
 		}
 
 		/**
-		 * Need to support a few more params
-		 *
-		 * @todo  Support the following parameters:
-		 *
-		 * $who
-		 * $has_published_posts
+		 * `who`, `has_published_posts`, and the `capability` arguments are not supported:
+		 * queries using them do not get here. See `get_unsupported_query_args()`.
 		 */
 
 		/**
