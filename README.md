@@ -29,6 +29,12 @@ This plugin provides a simple interface to enable and disable features.
 
 Use the AI Search Summary block in your search results page to display an AI-generated summary of the search results.
 
+The block gets the summary from the `elasticpress-labs/v1/ai-search-summary` REST API endpoint. As the block is displayed to all visitors, the endpoint is public, and every request to it sends a request to the AI service set in the feature. Depending on your traffic, consider:
+
+* caching the summaries, returning the stored one with the `ep_ai_search_summary_pre_response` filter and storing new ones with the `ep_ai_search_summary_post_response` action;
+* limiting the number of requests to that endpoint in your server, firewall, or CDN;
+* refusing search terms with the `ep_ai_search_summary_is_valid_search_term` filter.
+
 ### Boolean Search Operators
 
 Allow users to search using boolean operators such as AND, OR, NOT, and double quotes.
