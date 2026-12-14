@@ -1992,4 +1992,127 @@ class TestUser extends BaseTestCase {
 		$this->assertArrayNotHasKey( 'elasticsearch_success', $user_query->query_vars );
 		$this->assertSame( $cached_users, $user_query->results );
 	}
+
+	/**
+	 * Test queries with arguments not supported in Elasticsearch go to the database
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 * @dataProvider unsupported_query_args_provider
+	 * @param array $args Query arguments.
+	 */
+	public function test_unsupported_query_args_use_the_database( array $args ) {
+		$this->createAndIndexUsers();
+
+		$subscriber_id = $this->ep_factory->user->create(
+			[
+				'user_login' => 'quietsubscriber',
+				'role'       => 'subscriber',
+			]
+		);
+		$author_id     = $this->ep_factory->user->create(
+			[
+				'user_login' => 'quietauthor',
+				'role'       => 'author',
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_author' => $author_id,
+				'post_status' => 'publish',
+			]
+		);
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$user_query = new \WP_User_Query(
+			array_merge(
+				[
+					'ep_integrate' => true,
+					'include'      => [ $subscriber_id, $author_id ],
+					'fields'       => 'ID',
+				],
+				$args
+			)
+		);
+
+		$this->assertArrayNotHasKey( 'elasticsearch_success', $user_query->query_vars );
+		$this->assertEquals( [ $author_id ], array_map( 'intval', $user_query->results ) );
+
+		// Without the argument, Elasticsearch answers and finds both.
+		$user_query = new \WP_User_Query(
+			[
+				'ep_integrate' => true,
+				'include'      => [ $subscriber_id, $author_id ],
+				'fields'       => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEqualsCanonicalizing( [ $subscriber_id, $author_id ], array_map( 'intval', $user_query->results ) );
+	}
+
+	/**
+	 * Data provider for test_unsupported_query_args_use_the_database
+	 *
+	 * @return array
+	 */
+	public function unsupported_query_args_provider(): array {
+		return [
+			'has_published_posts' => [ [ 'has_published_posts' => true ] ],
+			'capability'          => [ [ 'capability' => 'edit_posts' ] ],
+			'capability__in'      => [ [ 'capability__in' => [ 'edit_posts' ] ] ],
+		];
+	}
+
+	/**
+	 * Test the list of unsupported arguments can be changed
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_unsupported_query_args_filter() {
+		$indexable = ElasticPress\Indexables::factory()->get( 'user' );
+		$query     = new \WP_User_Query();
+
+		$query->query_vars = [
+			'ep_integrate'        => true,
+			'who'                 => 'authors',
+			'has_published_posts' => true,
+			'capability'          => '',
+			'capability__not_in'  => [ 'upload_files' ],
+		];
+
+		$this->assertSame( [ 'who', 'has_published_posts', 'capability__not_in' ], $indexable->get_unsupported_query_args( $query ) );
+		$this->assertFalse( $indexable->elasticpress_enabled( $query ) );
+
+		add_filter( 'ep_user_unsupported_query_args', '__return_empty_array' );
+
+		$this->assertSame( [], $indexable->get_unsupported_query_args( $query ) );
+		$this->assertTrue( $indexable->elasticpress_enabled( $query ) );
+	}
+
+	/**
+	 * Test a deleted user leaves the index when there is no current user (WP-CLI, cron)
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_user_deleted_without_current_user_leaves_the_index() {
+		$user_id = $this->ep_factory->user->create( [ 'user_login' => 'tobedeleted' ] );
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$indexable = ElasticPress\Indexables::factory()->get( 'user' );
+
+		$this->assertNotEmpty( $indexable->get( $user_id ) );
+
+		// Call the hooked method: Co-Authors Plus, loaded in tests, fails on `delete_user` for this user.
+		wp_set_current_user( 0 );
+		$indexable->sync_manager->action_delete_user( $user_id );
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$this->assertEmpty( $indexable->get( $user_id ) );
+	}
 }
