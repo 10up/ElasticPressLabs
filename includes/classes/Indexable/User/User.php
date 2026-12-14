@@ -517,8 +517,58 @@ class User extends Indexable {
 
 			add_filter( 'ep_user_formatted_args_query', [ $this, 'require_all_url_search_terms' ], 5, 3 );
 
-			$search_algorithm        = $this->get_search_algorithm( $query_vars['search'], $prepared_search_fields, $query_vars );
-			$formatted_args['query'] = $search_algorithm->get_query( 'user', $query_vars['search'], $prepared_search_fields, $query_vars );
+			/*
+			 * `ID` is a number in the index, and a text match on it makes Elasticsearch refuse
+			 * the whole query. As WordPress does, search it for the exact number only.
+			 */
+			$text_search_fields = array_filter(
+				$prepared_search_fields,
+				static function ( $field ) {
+					return 'ID' !== $field;
+				}
+			);
+			$search_by_id       = count( $text_search_fields ) !== count( $prepared_search_fields );
+			$id_query           = [];
+
+			if ( $search_by_id && ctype_digit( (string) $query_vars['search'] ) ) {
+				$id_query = [
+					'term' => [
+						'ID' => (int) $query_vars['search'],
+					],
+				];
+			}
+
+			$text_query = [];
+
+			if ( ! empty( $text_search_fields ) ) {
+				$text_search_fields = $search_by_id ? array_values( $text_search_fields ) : $prepared_search_fields;
+				$search_algorithm   = $this->get_search_algorithm( $query_vars['search'], $text_search_fields, $query_vars );
+				$text_query         = $search_algorithm->get_query( 'user', $query_vars['search'], $text_search_fields, $query_vars );
+			}
+
+			if ( $text_query && $id_query ) {
+				$formatted_args['query'] = [
+					'bool' => [
+						'should'               => [ $text_query, $id_query ],
+						'minimum_should_match' => 1,
+					],
+				];
+			} elseif ( $text_query ) {
+				$formatted_args['query'] = $text_query;
+			} elseif ( $id_query ) {
+				$formatted_args['query'] = $id_query;
+			} else {
+				// Only `ID` to search in, and the search is not a number: no user matches.
+				$formatted_args['query'] = [
+					'bool' => [
+						'must_not' => [
+							[
+								'match_all' => [ 'boost' => 1 ],
+							],
+						],
+					],
+				];
+			}
 		} else {
 			$formatted_args['query']['match_all'] = [
 				'boost' => 1,
@@ -995,7 +1045,7 @@ class User extends Indexable {
 			'user_email'      => $user->user_email,
 			'user_nicename'   => $user->user_nicename,
 			'spam'            => $user->spam,
-			'deleted'         => $user->spam,
+			'deleted'         => $user->deleted,
 			'user_status'     => $user->user_status,
 			'display_name'    => $user->display_name,
 			'user_registered' => $user->user_registered,
