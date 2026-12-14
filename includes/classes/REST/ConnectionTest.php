@@ -9,6 +9,7 @@
 namespace ElasticPressLabs\REST;
 
 use ElasticPressLabs\ConnectionTestable;
+use ElasticPressLabs\Utils;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly.
@@ -48,12 +49,13 @@ class ConnectionTest {
 	}
 
 	/**
-	 * Only who can change ElasticPress settings.
+	 * Only who can change the settings of the features: the test uses the saved ones, API keys
+	 * included. With ElasticPress network activated, they belong to the network.
 	 *
 	 * @return bool
 	 */
 	public function check_permission(): bool {
-		return current_user_can( \ElasticPress\Utils\get_capability() );
+		return current_user_can( Utils\get_admin_capability() );
 	}
 
 	/**

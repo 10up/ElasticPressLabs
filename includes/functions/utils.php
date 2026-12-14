@@ -246,6 +246,32 @@ function get_asset_info( $slug, $attribute = null ) {
 }
 
 /**
+ * The capability needed to use what the ElasticPress admin screens manage.
+ *
+ * When ElasticPress is network activated, the features and their settings (API keys included)
+ * belong to the whole network, and its screens are in the network admin: the network capability
+ * is needed. Otherwise, the site capability.
+ *
+ * Uses ElasticPress' own function when the installed version has it.
+ *
+ * @since 2.6.0
+ * @param string    $context    Context for the capability. Defaults to empty string.
+ * @param bool|null $is_network Whether ElasticPress is network activated. Default null, detected.
+ * @return string
+ */
+function get_admin_capability( string $context = '', ?bool $is_network = null ): string {
+	if ( null === $is_network ) {
+		if ( function_exists( '\ElasticPress\Utils\get_admin_capability' ) ) {
+			return \ElasticPress\Utils\get_admin_capability( $context );
+		}
+
+		$is_network = defined( 'EP_IS_NETWORK' ) && EP_IS_NETWORK;
+	}
+
+	return $is_network ? \ElasticPress\Utils\get_network_capability( $context ) : \ElasticPress\Utils\get_capability( $context );
+}
+
+/**
  * `preg_replace()` that returns the subject unchanged when the pattern fails, for example
  * on the backtrack limit or on invalid UTF-8 with the `u` modifier, instead of `null`.
  *
