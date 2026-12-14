@@ -16,6 +16,7 @@ const {
 	searchAlgorithms = {},
 	technicalDetails = false,
 	aiMethods = [],
+	siteHosts = [],
 } = window.epChat || {};
 
 export {
@@ -33,4 +34,5 @@ export {
 	searchAlgorithms,
 	technicalDetails,
 	aiMethods,
+	siteHosts,
 };

@@ -161,6 +161,101 @@ test.describe('Chat Feature', { tag: '@chat' }, () => {
 		);
 	});
 
+	test('Ask screen shows an answer its Markdown parser cannot read as plain text', async ({
+		loggedInPage,
+	}) => {
+		await maybeEnableFeature('vector_embeddings');
+		await maybeEnableFeature('chat');
+		await deleteAllChatBots();
+		await ensureChatBot('Sync', 'sync');
+		await goToAdminPage(loggedInPage, 'admin.php?page=ep-ai-chat');
+
+		const pageErrors: Error[] = [];
+		loggedInPage.on('pageerror', (error) => pageErrors.push(error));
+
+		await mockChatRest(loggedInPage, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+
+			// Quotes nested so deep that the Markdown parser runs out of stack.
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					content: `${'>'.repeat(20000)} The end of a deep quote.`,
+					ep_chat_id: 371220,
+					question_id: 8821,
+					answer_id: 8822,
+					hits: [],
+					provenance: [],
+					status: 'done',
+				}),
+			});
+		});
+
+		await loggedInPage.getByRole('textbox', { name: 'Question' }).fill('What is ElasticPress?');
+		await loggedInPage.getByRole('button', { name: 'Ask', exact: true }).click();
+
+		await expect(
+			loggedInPage.locator('.ep-ai-chat-message--assistant .ep-ai-chat-markdown--plain'),
+		).toContainText('The end of a deep quote.');
+		await expect(loggedInPage.getByRole('textbox', { name: 'Question' })).toBeVisible();
+		expect(pageErrors).toEqual([]);
+	});
+
+	test('Ask screen marks links in an answer that go to other sites', async ({ loggedInPage }) => {
+		await maybeEnableFeature('vector_embeddings');
+		await maybeEnableFeature('chat');
+		await deleteAllChatBots();
+		await ensureChatBot('Sync', 'sync');
+		await goToAdminPage(loggedInPage, 'admin.php?page=ep-ai-chat');
+
+		const siteUrl = new URL(loggedInPage.url()).origin;
+
+		await mockChatRest(loggedInPage, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					content: `Read [our guide](${siteUrl}/sample-page/) or [the other guide](https://Other.Example.com/guide).`,
+					ep_chat_id: 371221,
+					question_id: 8823,
+					answer_id: 8824,
+					hits: [],
+					provenance: [],
+					status: 'done',
+				}),
+			});
+		});
+
+		await loggedInPage.getByRole('textbox', { name: 'Question' }).fill('Where is the guide?');
+		await loggedInPage.getByRole('button', { name: 'Ask', exact: true }).click();
+
+		const answer = loggedInPage.locator('.ep-ai-chat-message--assistant .ep-ai-chat-markdown');
+		const internal = answer.getByRole('link', { name: 'our guide', exact: true });
+		const external = answer.getByRole('link', {
+			name: 'the other guide (external site: other.example.com)',
+			exact: true,
+		});
+
+		await expect(internal).toHaveAttribute('href', `${siteUrl}/sample-page/`);
+		await expect(internal).not.toHaveClass(/ep-ai-chat-markdown__external-link/);
+		await expect(internal).not.toHaveAttribute('title');
+
+		await expect(external).toHaveAttribute('href', 'https://Other.Example.com/guide');
+		await expect(external).toHaveClass(/ep-ai-chat-markdown__external-link/);
+		await expect(external).toHaveAttribute('title', 'other.example.com');
+		await expect(external.locator('.ep-ai-chat-markdown__external-icon')).toHaveText('↗');
+		await expect(answer.locator('.ep-ai-chat-markdown__external-link')).toHaveCount(1);
+	});
+
 	test('Ask screen shows WordPress admin notices below its title', async ({ loggedInPage }) => {
 		await maybeEnableFeature('vector_embeddings');
 		await maybeEnableFeature('chat');
