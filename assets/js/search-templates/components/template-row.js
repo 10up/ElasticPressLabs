@@ -126,7 +126,7 @@ export default ({ templateName }) => {
 					<TemplateField
 						value={template}
 						onChange={onValueChange}
-						disabled={isSaving || templates[template] === null}
+						disabled={isSaving || templates[templateName] === null}
 					/>
 					<Flex justify="flex-start">
 						<Button

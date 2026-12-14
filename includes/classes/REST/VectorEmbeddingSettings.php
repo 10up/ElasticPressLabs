@@ -41,7 +41,7 @@ class VectorEmbeddingSettings {
 	 * @return boolean
 	 */
 	public function check_permission() {
-		$capability = Utils\get_capability();
+		$capability = Utils\get_capability( 'vector_embeddings' );
 
 		return current_user_can( $capability );
 	}

@@ -39,12 +39,14 @@ class StatusReport extends Report {
 				'title'  => __( 'Vector Embeddings', 'elasticpress-labs' ),
 				'fields' => [
 					[
-						'label' => __( 'Content in the queue', 'elasticpress-labs' ),
-						'value' => $this->get_content_in_queue(),
+						'label'      => __( 'Content in the queue', 'elasticpress-labs' ),
+						'value'      => $this->get_content_in_queue(),
+						'allow_html' => true,
 					],
 					[
-						'label' => __( 'Content with errors', 'elasticpress-labs' ),
-						'value' => $this->get_content_with_errors(),
+						'label'      => __( 'Content with errors', 'elasticpress-labs' ),
+						'value'      => $this->get_content_with_errors(),
+						'allow_html' => true,
 					],
 				],
 			],
@@ -107,17 +109,26 @@ class StatusReport extends Report {
 			return 'N/A';
 		}
 
-		$total_count = $es_response['found_documents']['value'];
+		return $this->format_count_and_list(
+			(int) $es_response['found_documents']['value'],
+			wp_list_pluck( $es_response['documents'], 'post_id' )
+		);
+	}
+
+	/**
+	 * Format the total results count and a partial list of post links
+	 *
+	 * @since 2.6.0
+	 * @param int   $total_count Total number of posts found.
+	 * @param array $post_ids    IDs of the posts to list.
+	 * @return string
+	 */
+	protected function format_count_and_list( int $total_count, array $post_ids ): string {
 		if ( ! $total_count ) {
 			return (string) $total_count;
 		}
 
-		$post_links = array_map(
-			function ( $post_id ) {
-				return '<a href="' . get_edit_post_link( $post_id ) . '">' . $post_id . '</a>';
-			},
-			wp_list_pluck( $es_response['documents'], 'post_id' )
-		);
+		$post_links = array_map( [ $this, 'get_post_link' ], $post_ids );
 
 		if ( count( $post_links ) === $total_count ) {
 			return wp_sprintf(
@@ -134,5 +145,23 @@ class StatusReport extends Report {
 			$total_count,
 			implode( ', ', $post_links )
 		);
+	}
+
+	/**
+	 * Return a link to edit a post, or only its ID if the current user cannot edit it or it does not exist
+	 *
+	 * @since 2.6.0
+	 * @param mixed $post_id Post ID.
+	 * @return string
+	 */
+	protected function get_post_link( $post_id ): string {
+		$post_id   = absint( $post_id );
+		$edit_link = get_edit_post_link( $post_id );
+
+		if ( ! $edit_link ) {
+			return (string) $post_id;
+		}
+
+		return '<a href="' . esc_url( $edit_link ) . '">' . $post_id . '</a>';
 	}
 }

@@ -556,6 +556,51 @@ class TestGeoLocation extends BaseTestCase {
 	}
 
 	/**
+	 * `orderby=geo_distance` from the URL still sorts the main query by distance. Since 5.3.7,
+	 * ElasticPress removes the `orderby` values from the URL that are not in its list.
+	 *
+	 * @since 2.6.0
+	 * @group geo-location
+	 */
+	public function test_geo_distance_orderby_from_the_url() {
+		global $wp, $wp_the_query;
+
+		$coordinates = [
+			'lat' => 10,
+			'lon' => 20,
+		];
+
+		add_filter(
+			'ep_geo_location_user_coordinates',
+			function () use ( $coordinates ) {
+				return $coordinates;
+			}
+		);
+
+		$query = new \WP_Query(
+			[
+				'ep_integrate' => true,
+				's'            => 'test',
+				'orderby'      => 'geo_distance',
+			]
+		);
+
+		$original_wp           = $wp;
+		$original_wp_the_query = $wp_the_query;
+
+		$wp                        = new \WP(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$wp->query_vars['orderby'] = 'geo_distance';
+		$wp_the_query              = $query; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+
+		$formatted_args = \ElasticPress\Indexables::factory()->get( 'post' )->format_args( $query->query_vars, $query );
+
+		$wp           = $original_wp; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$wp_the_query = $original_wp_the_query; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+
+		$this->assertSame( $coordinates, $formatted_args['sort'][0]['_geo_distance']['geo_point.location'] );
+	}
+
+	/**
 	 * Creates test posts with geolocation data for various cities.
 	 *
 	 * The distances between New York City and the other cities are:

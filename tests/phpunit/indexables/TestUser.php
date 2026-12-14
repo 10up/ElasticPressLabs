@@ -1362,6 +1362,224 @@ class TestUser extends BaseTestCase {
 	}
 
 	/**
+	 * Test URL searches require all terms in the matching field.
+	 *
+	 * @since 2.6.0
+	 * @dataProvider userUrlSearchFields
+	 * @param array $search_args Query arguments selecting search fields.
+	 * @param array $expected    Matching fixture names.
+	 * @group user
+	 */
+	public function test_user_query_user_url( $search_args, $expected ) {
+		$user_ids = [
+			'website' => $this->ep_factory->user->create( [ 'user_url' => 'https://elasticpress.io' ] ),
+			'display' => $this->ep_factory->user->create(
+				[
+					'user_url'     => '',
+					'display_name' => 'https://elasticpress.io',
+				]
+			),
+		];
+
+		$this->ep_factory->user->create( [ 'user_url' => 'https://example.com' ] );
+		$this->ep_factory->user->create(
+			[
+				'user_url'     => '',
+				'display_name' => 'https',
+			]
+		);
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$user_query = new \WP_User_Query(
+			array_merge(
+				[
+					'ep_integrate' => true,
+					'search'       => 'https://elasticpress.io',
+				],
+				$search_args
+			)
+		);
+
+		$expected_ids = array_values( array_intersect_key( $user_ids, array_flip( $expected ) ) );
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEqualSets( $expected_ids, wp_list_pluck( $user_query->results, 'ID' ) );
+	}
+
+	/**
+	 * Search fields for test_user_query_user_url.
+	 *
+	 * @since 2.6.0
+	 * @return array
+	 */
+	public static function userUrlSearchFields() {
+		return [
+			'website'        => [ [ 'search_columns' => [ 'user_url' ] ], [ 'website' ] ],
+			'default fields' => [ [], [ 'website', 'display' ] ],
+			'mixed fields'   => [ [ 'search_columns' => [ 'user_url', 'display_name' ] ], [ 'website', 'display' ] ],
+			'search fields'  => [ [ 'search_fields' => [ 'user_url^2' ] ], [ 'website' ] ],
+		];
+	}
+
+	/**
+	 * Test URL, domain, and plain-text searches on the user URL.
+	 *
+	 * Bare domains already matched correctly before the URL handling: the analyzer splits them into
+	 * a single phrase. They stay here to guard that behavior.
+	 *
+	 * @since 2.6.0
+	 * @dataProvider userUrlSearches
+	 * @param string $search   Search text.
+	 * @param array  $expected Matching fixture names.
+	 * @group user
+	 */
+	public function test_user_query_user_url_searches( $search, $expected ) {
+		$user_ids = [
+			'elasticpress.io'  => $this->ep_factory->user->create( [ 'user_url' => 'https://elasticpress.io' ] ),
+			'elasticpress.com' => $this->ep_factory->user->create( [ 'user_url' => 'https://elasticpress.com/docs' ] ),
+			'example.com'      => $this->ep_factory->user->create( [ 'user_url' => 'https://www.example.com' ] ),
+			'example.org'      => $this->ep_factory->user->create( [ 'user_url' => 'https://example.org/docs' ] ),
+		];
+
+		$this->ep_factory->user->create( [ 'user_url' => '' ] );
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$user_query = new \WP_User_Query(
+			[
+				'ep_integrate'   => true,
+				'search'         => $search,
+				'search_columns' => [ 'user_url' ],
+			]
+		);
+
+		$expected_ids = array_values( array_intersect_key( $user_ids, array_flip( $expected ) ) );
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEqualSets( $expected_ids, wp_list_pluck( $user_query->results, 'ID' ) );
+	}
+
+	/**
+	 * Searches for test_user_query_user_url_searches.
+	 *
+	 * @since 2.6.0
+	 * @return array
+	 */
+	public static function userUrlSearches() {
+		return [
+			'full URL'          => [ 'https://elasticpress.io', [ 'elasticpress.io' ] ],
+			'uppercase URL'     => [ 'HTTPS://ELASTICPRESS.IO', [ 'elasticpress.io' ] ],
+			'URL stars, spaces' => [ ' *https://elasticpress.io* ', [ 'elasticpress.io' ] ],
+			'domain and path'   => [ 'example.org/docs', [ 'example.org' ] ],
+			'bare domain'       => [ 'example.com', [ 'example.com' ] ],
+			'www domain'        => [ 'www.example.com', [ 'example.com' ] ],
+			'other TLD'         => [ 'elasticpress.com', [ 'elasticpress.com' ] ],
+			'single word'       => [ 'elasticpress', [ 'elasticpress.io', 'elasticpress.com' ] ],
+			'starred word'      => [ '*elasticpress*', [ 'elasticpress.io', 'elasticpress.com' ] ],
+			'plain words (or)'  => [ 'elasticpress unmatched', [ 'elasticpress.io', 'elasticpress.com' ] ],
+		];
+	}
+
+	/**
+	 * Test which searches are treated as URLs.
+	 *
+	 * @since 2.6.0
+	 * @dataProvider urlSearchDetection
+	 * @param string $search   Search text.
+	 * @param bool   $is_url   Whether all terms should be required.
+	 * @group user
+	 */
+	public function test_require_all_url_search_terms( $search, $is_url ) {
+		$query = [
+			'bool' => [
+				'should' => [
+					[
+						'multi_match' => [
+							'query' => $search,
+							'type'  => 'phrase',
+						],
+					],
+					[
+						'multi_match' => [
+							'query'    => $search,
+							'operator' => 'or',
+						],
+					],
+					[ 'multi_match' => [ 'query' => $search ] ],
+					[ 'match_all' => new \stdClass() ],
+				],
+			],
+		];
+
+		$expected = $query;
+		if ( $is_url ) {
+			$expected['bool']['should'][2]['multi_match']['operator'] = 'and';
+		}
+
+		$user = ElasticPress\Indexables::factory()->get( 'user' );
+
+		$this->assertEquals( $expected, $user->require_all_url_search_terms( $query, [], $search ) );
+	}
+
+	/**
+	 * Searches for test_require_all_url_search_terms.
+	 *
+	 * @since 2.6.0
+	 * @return array
+	 */
+	public static function urlSearchDetection() {
+		return [
+			'https URL'      => [ 'https://elasticpress.io/path?x=1', true ],
+			'http host only' => [ 'http://localhost', true ],
+			'bare domain'    => [ 'example.com', true ],
+			'domain + path'  => [ 'www.example.co.uk/about', true ],
+			'domain + port'  => [ 'example.com:8080', true ],
+			'starred domain' => [ '*example.com*', true ],
+			'single word'    => [ 'elasticpress', false ],
+			'two words'      => [ 'example com', false ],
+			'version number' => [ 'v1.2', false ],
+			'email'          => [ 'user@example.com', false ],
+			'other scheme'   => [ 'ftp://example', false ],
+		];
+	}
+
+	/**
+	 * Test a callback at the default priority can undo the URL handling.
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_user_query_user_url_filter_override() {
+		$user_ids = [
+			$this->ep_factory->user->create( [ 'user_url' => 'https://elasticpress.io' ] ),
+			$this->ep_factory->user->create( [ 'user_url' => 'https://example.com' ] ),
+		];
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$filter = static function ( $query ) {
+			$query['bool']['should'][2]['multi_match']['operator'] = 'or';
+			return $query;
+		};
+
+		add_filter( 'ep_user_formatted_args_query', $filter );
+
+		$user_query = new \WP_User_Query(
+			[
+				'ep_integrate'   => true,
+				'search'         => 'https://elasticpress.io',
+				'search_columns' => [ 'user_url' ],
+			]
+		);
+
+		remove_filter( 'ep_user_formatted_args_query', $filter );
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEqualSets( $user_ids, wp_list_pluck( $user_query->results, 'ID' ) );
+	}
+
+	/**
 	 * Test user query search by user nicename.
 	 */
 	public function testUserQueryUserNiceName() {
@@ -1744,5 +1962,300 @@ class TestUser extends BaseTestCase {
 		$this->assertCount( 1, $results['objects'] );
 		$this->assertEquals( $user_id, $results['objects'][0]->ID );
 		$this->assertEquals( 1, $results['total_objects'] );
+	}
+
+	/**
+	 * Test that users returned by the ep_wp_query_search_cached_users filter are used without querying Elasticsearch.
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_user_query_with_cached_users() {
+		$this->createAndIndexUsers();
+
+		$cached_users = [ 1 ];
+
+		add_filter(
+			'ep_wp_query_search_cached_users',
+			function () use ( $cached_users ) {
+				return $cached_users;
+			}
+		);
+
+		$user_query = new \WP_User_Query(
+			[
+				'ep_integrate' => true,
+				'fields'       => 'ID',
+			]
+		);
+
+		$this->assertArrayNotHasKey( 'elasticsearch_success', $user_query->query_vars );
+		$this->assertSame( $cached_users, $user_query->results );
+	}
+
+	/**
+	 * Test queries with arguments not supported in Elasticsearch go to the database
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 * @dataProvider unsupported_query_args_provider
+	 * @param array $args Query arguments.
+	 */
+	public function test_unsupported_query_args_use_the_database( array $args ) {
+		$this->createAndIndexUsers();
+
+		$subscriber_id = $this->ep_factory->user->create(
+			[
+				'user_login' => 'quietsubscriber',
+				'role'       => 'subscriber',
+			]
+		);
+		$author_id     = $this->ep_factory->user->create(
+			[
+				'user_login' => 'quietauthor',
+				'role'       => 'author',
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_author' => $author_id,
+				'post_status' => 'publish',
+			]
+		);
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$user_query = new \WP_User_Query(
+			array_merge(
+				[
+					'ep_integrate' => true,
+					'include'      => [ $subscriber_id, $author_id ],
+					'fields'       => 'ID',
+				],
+				$args
+			)
+		);
+
+		$this->assertArrayNotHasKey( 'elasticsearch_success', $user_query->query_vars );
+		$this->assertEquals( [ $author_id ], array_map( 'intval', $user_query->results ) );
+
+		// Without the argument, Elasticsearch answers and finds both.
+		$user_query = new \WP_User_Query(
+			[
+				'ep_integrate' => true,
+				'include'      => [ $subscriber_id, $author_id ],
+				'fields'       => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEqualsCanonicalizing( [ $subscriber_id, $author_id ], array_map( 'intval', $user_query->results ) );
+	}
+
+	/**
+	 * Data provider for test_unsupported_query_args_use_the_database
+	 *
+	 * @return array
+	 */
+	public function unsupported_query_args_provider(): array {
+		return [
+			'has_published_posts' => [ [ 'has_published_posts' => true ] ],
+			'capability'          => [ [ 'capability' => 'edit_posts' ] ],
+			'capability__in'      => [ [ 'capability__in' => [ 'edit_posts' ] ] ],
+		];
+	}
+
+	/**
+	 * Test the list of unsupported arguments can be changed
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_unsupported_query_args_filter() {
+		$indexable = ElasticPress\Indexables::factory()->get( 'user' );
+		$query     = new \WP_User_Query();
+
+		$query->query_vars = [
+			'ep_integrate'        => true,
+			'who'                 => 'authors',
+			'has_published_posts' => true,
+			'capability'          => '',
+			'capability__not_in'  => [ 'upload_files' ],
+		];
+
+		$this->assertSame( [ 'who', 'has_published_posts', 'capability__not_in' ], $indexable->get_unsupported_query_args( $query ) );
+		$this->assertFalse( $indexable->elasticpress_enabled( $query ) );
+
+		add_filter( 'ep_user_unsupported_query_args', '__return_empty_array' );
+
+		$this->assertSame( [], $indexable->get_unsupported_query_args( $query ) );
+		$this->assertTrue( $indexable->elasticpress_enabled( $query ) );
+	}
+
+	/**
+	 * Test a deleted user leaves the index when there is no current user (WP-CLI, cron)
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_user_deleted_without_current_user_leaves_the_index() {
+		$user_id = $this->ep_factory->user->create( [ 'user_login' => 'tobedeleted' ] );
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$indexable = ElasticPress\Indexables::factory()->get( 'user' );
+
+		$this->assertNotEmpty( $indexable->get( $user_id ) );
+
+		// Call the hooked method: Co-Authors Plus, loaded in tests, fails on `delete_user` for this user.
+		wp_set_current_user( 0 );
+		$indexable->sync_manager->action_delete_user( $user_id );
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$this->assertEmpty( $indexable->get( $user_id ) );
+	}
+
+	/**
+	 * Test a search with the `ID` column is answered by Elasticsearch
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_user_query_search_with_id_column() {
+		list( $user_1, $user_2 ) = $this->createAndIndexUsers();
+
+		// A number: the user with that ID, next to whatever the text columns match (the logins have numbers).
+		$user_query = new \WP_User_Query(
+			[
+				'search'         => (string) $user_2,
+				'search_columns' => [ 'ID', 'user_login', 'user_nicename', 'display_name' ],
+				'fields'         => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertContains( $user_2, array_map( 'intval', $user_query->results ) );
+
+		// A number no text column has: only the user with that ID.
+		$user_query = new \WP_User_Query(
+			[
+				'search'         => (string) $user_2,
+				'search_columns' => [ 'ID', 'user_url' ],
+				'fields'         => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( [ $user_2 ], array_map( 'intval', $user_query->results ) );
+
+		// A word: the text columns still match.
+		$user_query = new \WP_User_Query(
+			[
+				'search'         => 'contributor',
+				'search_columns' => [ 'ID', 'user_login' ],
+				'fields'         => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( [ $user_2 ], array_map( 'intval', $user_query->results ) );
+
+		// Only the ID column.
+		$user_query = new \WP_User_Query(
+			[
+				'search'         => (string) $user_1,
+				'search_columns' => [ 'ID' ],
+				'fields'         => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( [ $user_1 ], array_map( 'intval', $user_query->results ) );
+
+		$user_query = new \WP_User_Query(
+			[
+				'search'         => 'contributor',
+				'search_columns' => [ 'ID' ],
+				'fields'         => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertSame( [], $user_query->results );
+	}
+
+	/**
+	 * Test the `deleted` field of the document comes from the user's `deleted` field
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_prepare_document_deleted_field() {
+		$user_id = self::factory()->user->create();
+		$user    = get_user_by( 'id', $user_id );
+
+		$user->data->spam    = '0';
+		$user->data->deleted = '1';
+		wp_cache_set( $user_id, $user->data, 'users' );
+
+		$document = ElasticPress\Indexables::factory()->get( 'user' )->prepare_document( $user_id );
+
+		$this->assertEquals( 0, $document['spam'] );
+		$this->assertEquals( 1, $document['deleted'] );
+	}
+
+	/**
+	 * Test the REST users search of a visitor only finds users with published posts
+	 *
+	 * The route searches in the `ID` column for visitors, and asks for `has_published_posts`.
+	 * Elasticsearch does not support that argument, so the database has to answer.
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_rest_users_search_as_visitor_only_finds_authors() {
+		$this->createAndIndexUsers();
+
+		$subscriber_id = $this->ep_factory->user->create(
+			[
+				'user_login'   => 'restquiet-subscriber',
+				'display_name' => 'restquiet',
+				'role'         => 'subscriber',
+			]
+		);
+		$author_id     = $this->ep_factory->user->create(
+			[
+				'user_login'   => 'restquiet-author',
+				'display_name' => 'restquiet',
+				'role'         => 'author',
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_author' => $author_id,
+				'post_status' => 'publish',
+			]
+		);
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		wp_set_current_user( 0 );
+
+		foreach ( [ 'restquiet', (string) $subscriber_id ] as $search ) {
+			$request = new \WP_REST_Request( 'GET', '/wp/v2/users' );
+			$request->set_param( 'search', $search );
+
+			$response = rest_get_server()->dispatch( $request );
+			$ids      = wp_list_pluck( $response->get_data(), 'id' );
+
+			$this->assertSame( 200, $response->get_status() );
+			$this->assertNotContains( $subscriber_id, $ids, "Search: $search" );
+		}
+
+		$request = new \WP_REST_Request( 'GET', '/wp/v2/users' );
+		$request->set_param( 'search', 'restquiet' );
+
+		$this->assertSame( [ $author_id ], wp_list_pluck( rest_get_server()->dispatch( $request )->get_data(), 'id' ) );
 	}
 }

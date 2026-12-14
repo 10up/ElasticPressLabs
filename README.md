@@ -20,14 +20,26 @@ This plugin provides a simple interface to enable and disable features.
 
 * [Elasticsearch](https://www.elastic.co) 5.2+
 * [PHP](https://php.net/) 7.4+
-* [WordPress](http://wordpress.org) 6.0+
+* [WordPress](http://wordpress.org) 6.2+
 * [ElasticPress plugin](https://github.com/10up/ElasticPress/) 5.0.0+
 
+AI Chat needs WordPress 7.0+ and ElasticPress 5.3.7+.
+
 ## Features
+
+### AI Chat
+
+Answer questions in wp-admin from your published content, with the sources of each answer cited. Answers are checked before they are shown, chat bots let you set up different instructions and models for different uses, and past conversations are listed in a History screen. Requires the Vector Embeddings feature, an AI provider, WordPress 7.0+, and ElasticPress 5.3.7+.
 
 ### AI Search Summary
 
 Use the AI Search Summary block in your search results page to display an AI-generated summary of the search results.
+
+The block gets the summary from the `elasticpress-labs/v1/ai-search-summary` REST API endpoint. As the block is displayed to all visitors, the endpoint is public, and every request to it sends a request to the AI service set in the feature. Depending on your traffic, consider:
+
+* caching the summaries, returning the stored one with the `ep_ai_search_summary_pre_response` filter and storing new ones with the `ep_ai_search_summary_post_response` action;
+* limiting the number of requests to that endpoint in your server, firewall, or CDN;
+* refusing search terms with the `ep_ai_search_summary_is_valid_search_term` filter.
 
 ### Boolean Search Operators
 
@@ -41,9 +53,20 @@ If using the Co-Authors Plus plugin and the Protected Content feature, enable th
 
 List meta keys containing a path or a URL, and ElasticPress will index the content of that path or URL. For example, for a meta key called `meta_key` with `https://wordpress.org/news/wp-json/wp/v2/posts/16837` as its value, the JSON returned by that REST API endpoint will be indexed in a meta key called `ep_external_content_meta_key`.
 
+ElasticPress reads whatever path or URL is stored in the listed meta keys, including files and addresses only the server can reach. Anyone who can edit a post can change its custom fields, so only list meta keys that untrusted users cannot edit, such as keys that start with an underscore (`_`).
+
 ### Geo Location
 
 Allow users to search for posts based on their location. Optionally, set a Google Maps API key and easily store coordinates related to your content.
+
+The Google Maps API key is sent to the browser of everyone who can edit posts, so restrict it in the Google Cloud console:
+
+* *API restrictions:* Maps JavaScript API and Places API (New), or Places API if the site still uses the legacy integration.
+* *Application restrictions:* your site's address as HTTP referrer (website).
+
+Google does not accept keys restricted by HTTP referrer in the Geocoding API web service. If your code calls `GeoLocation::get_coordinates()`, which makes that request from the server, the key needs the Geocoding API enabled and cannot have an HTTP referrer restriction.
+
+The address, latitude, and longitude are stored in the `ep_address`, `ep_latitude`, and `ep_longitude` post meta fields. These fields are available in the REST API, so they are public for any published post, even if your theme does not display them.
 
 ### Meta Key Pattern
 
@@ -110,6 +133,8 @@ Grouped as in the ElasticPress Features screen.
 ![AI Search Summary: show an AI-generated summary of the search results.](.wordpress-org/screenshot-4.png)
 
 </details>
+
+<!-- TODO (2.6.0): AI Chat screenshots, once the feature is final. -->
 
 ### Other
 

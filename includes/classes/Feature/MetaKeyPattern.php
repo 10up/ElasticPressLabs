@@ -26,6 +26,23 @@ class MetaKeyPattern extends \ElasticPress\Feature {
 	public $order = 10;
 
 	/**
+	 * Name of the transient that stores the meta keys matching the allow patterns.
+	 *
+	 * @since 2.6.0
+	 * @var string
+	 */
+	const META_KEYS_TRANSIENT = 'custom_ep_distinct_post_meta';
+
+	/**
+	 * Protected meta keys to allow, by post ID, from `include_meta_key_patterns()` until
+	 * `add_allowed_protected_keys()` uses them.
+	 *
+	 * @since 2.6.0
+	 * @var array
+	 */
+	protected $allowed_protected_keys = [];
+
+	/**
 	 * Initialize feature settings.
 	 */
 	public function __construct() {
@@ -85,11 +102,13 @@ class MetaKeyPattern extends \ElasticPress\Feature {
 
 		add_filter( 'ep_prepare_meta_data', array( $this, 'exclude_meta_key_patterns' ), 5, 2 );
 		add_filter( 'ep_prepare_meta_data', array( $this, 'include_meta_key_patterns' ), 10, 2 );
+		add_filter( 'ep_prepare_meta_allowed_protected_keys', array( $this, 'add_allowed_protected_keys' ), 10, 2 );
 		add_filter(
 			'ep_weighting_configuration_for_search',
 			array( $this, 'update_weighting_configuration_for_search' )
 		);
 		add_action( 'update_postmeta', array( $this, 'delete_transient_on_meta_update' ), 10, 3 );
+		add_action( 'added_post_meta', array( $this, 'delete_transient_on_meta_update' ), 10, 3 );
 		add_action( 'ep_after_update_feature', array( $this, 'after_save_settings' ) );
 	}
 
@@ -181,29 +200,51 @@ class MetaKeyPattern extends \ElasticPress\Feature {
 	}
 
 	/**
-	 * Include meta key patterns
+	 * Include meta key patterns: store the post's meta keys that match the allow patterns,
+	 * so `add_allowed_protected_keys()` allows them.
 	 *
-	 * @param  array $meta Existing post meta.
+	 * @param  array    $meta Existing post meta.
+	 * @param  \WP_Post $post Post being prepared. Since 2.6.0.
 	 * @return array
 	 */
-	public function include_meta_key_patterns( $meta ) {
+	public function include_meta_key_patterns( $meta, $post = null ) {
+		if ( ! $post instanceof \WP_Post ) {
+			return $meta;
+		}
+
 		$allow_meta_key_list = $this->get_allowed_meta_key_list( array_keys( $meta ) );
 
-		if ( ! empty( $allow_meta_key_list ) ) {
-			add_filter(
-				'ep_prepare_meta_allowed_protected_keys',
-				function ( $meta ) use ( $allow_meta_key_list ) {
-					return array_unique(
-						array_merge(
-							$meta,
-							$allow_meta_key_list
-						)
-					);
-				}
-			);
+		if ( empty( $allow_meta_key_list ) ) {
+			unset( $this->allowed_protected_keys[ $post->ID ] );
+		} else {
+			$this->allowed_protected_keys[ $post->ID ] = $allow_meta_key_list;
 		}
 
 		return $meta;
+	}
+
+	/**
+	 * Allow the protected meta keys of the post being prepared that match the allow patterns.
+	 *
+	 * @since 2.6.0
+	 * @param  array|bool $keys Allowed protected keys, or true to allow all of them.
+	 * @param  \WP_Post   $post Post being prepared.
+	 * @return array|bool
+	 */
+	public function add_allowed_protected_keys( $keys, $post = null ) {
+		if ( ! $post instanceof \WP_Post || ! isset( $this->allowed_protected_keys[ $post->ID ] ) ) {
+			return $keys;
+		}
+
+		$allow_meta_key_list = $this->allowed_protected_keys[ $post->ID ];
+
+		unset( $this->allowed_protected_keys[ $post->ID ] );
+
+		if ( ! is_array( $keys ) ) {
+			return $keys;
+		}
+
+		return array_values( array_unique( array_merge( $keys, $allow_meta_key_list ) ) );
 	}
 
 	/**
@@ -308,18 +349,18 @@ class MetaKeyPattern extends \ElasticPress\Feature {
 	public function update_weighting_configuration_for_search( $weight_config ) {
 		global $wpdb;
 
-		$post_meta = wp_cache_get( 'custom_ep_distinct_post_meta' );
+		$post_meta = get_transient( self::META_KEYS_TRANSIENT );
 
-		if ( ! $post_meta ) {
+		if ( ! is_array( $post_meta ) ) {
 
-			$meta_keys = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+			$meta_keys = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Cached in a transient.
 				"SELECT DISTINCT meta_key
             	FROM $wpdb->postmeta"
 			);
 
 			$post_meta = $this->get_allowed_meta_key_list( $meta_keys );
 
-			wp_cache_set( 'custom_ep_distinct_post_meta', $post_meta );
+			set_transient( self::META_KEYS_TRANSIENT, $post_meta, DAY_IN_SECONDS );
 		}
 
 		if ( empty( $weight_config ) ) {
@@ -345,7 +386,7 @@ class MetaKeyPattern extends \ElasticPress\Feature {
 	}
 
 	/**
-	 * Detele transient on meta key update
+	 * Delete the transient with the matching meta keys when a post gets a matching key the transient does not list
 	 *
 	 * @param {int}    $meta_id ID of metadata entry to update
 	 * @param {int}    $object_id Post ID
@@ -353,11 +394,17 @@ class MetaKeyPattern extends \ElasticPress\Feature {
 	 * @return void
 	 */
 	public function delete_transient_on_meta_update( $meta_id, $object_id, $meta_key ) {
+		$post_meta = get_transient( self::META_KEYS_TRANSIENT );
+
+		if ( ! is_array( $post_meta ) || in_array( $meta_key, $post_meta, true ) ) {
+			return;
+		}
+
 		$meta_key_patterns = $this->get_allowed_meta_key_patterns();
 
 		if ( ! empty( $meta_key_patterns ) ) {
 			if ( $this->is_match_some_pattern( $meta_key_patterns, $meta_key ) ) {
-				delete_transient( 'custom_ep_distinct_post_meta' );
+				delete_transient( self::META_KEYS_TRANSIENT );
 			}
 		}
 	}
@@ -470,7 +517,7 @@ class MetaKeyPattern extends \ElasticPress\Feature {
 			return;
 		}
 
-		delete_transient( 'custom_ep_distinct_post_meta' );
+		delete_transient( self::META_KEYS_TRANSIENT );
 	}
 
 	/**

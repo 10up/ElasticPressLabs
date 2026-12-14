@@ -33,3 +33,4 @@
 /phpunit.xml export-ignore
 /postcss.config.js export-ignore
 /README.md export-ignore
+/SECURITY.md export-ignore

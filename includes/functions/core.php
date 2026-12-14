@@ -30,6 +30,10 @@ function setup() {
 	add_filter( 'ep_user_register_feature', '__return_false' );
 
 	add_filter( 'ep_feature_groups', $n( 'add_feature_groups' ) );
+	add_filter( 'ep_status_report_reports', [ '\ElasticPressLabs\StatusReport\Features', 'replace' ] );
+
+	// Chat conversations stay stored when the feature is off: their turns are always kept out of comments.
+	( new \ElasticPressLabs\Feature\Chat\Storage() )->protect_turns();
 
 	do_action( 'elasticpress_labs_loaded' );
 
@@ -93,6 +97,7 @@ function activate() {
  * @return void
  */
 function deactivate() {
+	\ElasticPressLabs\Feature\Chat\Jobs\Reaper::unschedule();
 }
 
 
@@ -212,11 +217,36 @@ function maybe_load_features() {
 	$vector_embeddings = new \ElasticPressLabs\Feature\VectorEmbeddings\VectorEmbeddings();
 	\ElasticPress\Features::factory()->register_feature( $vector_embeddings );
 
+	// Right after ElasticPress sets up the active features (init, priority 0).
+	add_action( 'init', [ $vector_embeddings, 'maybe_add_breaker_guard' ], 1 );
+
 	$semantic_search = new \ElasticPressLabs\Feature\SemanticSearch\SemanticSearch();
 	\ElasticPress\Features::factory()->register_feature( $semantic_search );
 
 	$ai_search_summary = new \ElasticPressLabs\Feature\AISearchSummary();
 	\ElasticPress\Features::factory()->register_feature( $ai_search_summary );
+
+	$chat = new \ElasticPressLabs\Feature\Chat\Chat();
+	\ElasticPress\Features::factory()->register_feature( $chat );
+	$chat->setup_settings_screen();
+	// Whether Chat is on or not: the list is cached either way.
+	\ElasticPressLabs\Feature\Chat\Models::setup();
+
+	$geo_location = \ElasticPress\Features::factory()->get_registered_feature( 'geo_location' );
+	if ( $geo_location instanceof \ElasticPressLabs\Feature\GeoLocation ) {
+		$geo_location->setup_settings_screen();
+	}
+
+	$upgrades = new \ElasticPressLabs\Upgrades();
+	$upgrades->setup();
+
+	$connection_test = new \ElasticPressLabs\ConnectionTest();
+	$connection_test->setup();
+
+	if ( defined( 'WP_CLI' ) && WP_CLI ) {
+		\WP_CLI::add_command( 'elasticpress-labs', '\ElasticPressLabs\Command' );
+		\WP_CLI::add_command( 'elasticpress-labs chat', '\ElasticPressLabs\Feature\Chat\Command' );
+	}
 }
 
 /**

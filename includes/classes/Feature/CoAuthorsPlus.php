@@ -206,10 +206,13 @@ class CoAuthorsPlus extends Feature {
 	 *
 	 * @since 1.1.0
 	 * @param array $taxonomies Selected taxonomies.
-	 * @return WP_Taxonomy|false
+	 * @return array
 	 */
 	public function include_author_term( $taxonomies ) {
-		$taxonomies[] = get_taxonomy( 'author' );
+		$author_taxonomy = get_taxonomy( 'author' );
+		if ( $author_taxonomy ) {
+			$taxonomies[] = $author_taxonomy;
+		}
 		return $taxonomies;
 	}
 

@@ -5,6 +5,7 @@ import apiFetch from '@wordpress/api-fetch';
 import domReady from '@wordpress/dom-ready';
 import { Placeholder } from '@wordpress/components';
 import { createRoot, render, useEffect, useState, WPElement } from '@wordpress/element';
+import { addQueryArgs } from '@wordpress/url';
 import Skeleton from 'react-loading-skeleton';
 import 'react-loading-skeleton/dist/skeleton.css';
 
@@ -22,11 +23,16 @@ const App = () => {
 
 	useEffect(() => {
 		apiFetch({
-			path: `${restApiEndpoint}?search_query=${searchQuery}`,
+			path: addQueryArgs(restApiEndpoint, { search_query: searchQuery }),
 		})
 			.then((response) => {
 				setClassName(response.class);
 				setMessage(response.html);
+			})
+			.catch(() => {
+				// The request failed (an HTTP error or no connection): mark the block, like the errors the endpoint returns.
+				setClassName('ep-ai-search-summary-error');
+				setMessage('');
 			})
 			.finally(() => {
 				setIsLoading(false);

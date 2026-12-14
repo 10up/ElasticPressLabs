@@ -113,6 +113,57 @@ class TestVectorEmbeddingSettings extends \ElasticPressLabsTest\BaseTestCase {
 	}
 
 	/**
+	 * The `vector_embeddings` context of `ep_capability` sets who can save the settings.
+	 *
+	 * @since 2.6.0
+	 * @group rest
+	 * @group vector-embeddings
+	 */
+	public function test_save_uses_the_vector_embeddings_capability_context() {
+		$editor_id = $this->factory->user->create( [ 'role' => 'editor' ] );
+
+		add_filter( 'ep_capability', [ $this, 'filter_vector_embeddings_capability' ], 10, 2 );
+
+		wp_set_current_user( $editor_id );
+
+		$this->assertSame( 200, $this->save()->get_status() );
+		$this->assertSame( 100, get_option( Settings::SETTINGS_KEY )['chunkSize'] );
+	}
+
+	/**
+	 * The settings page uses the same capability as the REST route.
+	 *
+	 * @since 2.6.0
+	 * @group vector-embeddings
+	 */
+	public function test_settings_page_uses_the_vector_embeddings_capability_context() {
+		global $submenu;
+
+		add_filter( 'ep_capability', [ $this, 'filter_vector_embeddings_capability' ], 10, 2 );
+
+		wp_set_current_user( $this->factory->user->create( [ 'role' => 'editor' ] ) );
+		( new Settings() )->add_vector_embedding_submenu_page();
+
+		$pages = wp_list_pluck( (array) ( $submenu['elasticpress'] ?? [] ), 1, 2 );
+
+		$submenu = []; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+
+		$this->assertSame( 'edit_others_posts', $pages['elasticpress-vector-embeddings'] ?? null );
+	}
+
+	/**
+	 * Use `edit_others_posts` as the capability for the `vector_embeddings` context only.
+	 *
+	 * @since 2.6.0
+	 * @param string $capability Capability name.
+	 * @param string $context    Capability context.
+	 * @return string
+	 */
+	public function filter_vector_embeddings_capability( $capability, $context ) {
+		return 'vector_embeddings' === $context ? 'edit_others_posts' : $capability;
+	}
+
+	/**
 	 * The payload of GHSA-2p6m-2xvh-9m2p is rejected even for an administrator.
 	 *
 	 * @group rest

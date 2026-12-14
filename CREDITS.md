@@ -30,6 +30,9 @@ Thank you to all the people who have already contributed to this repository via 
 [Michael Phillips (@mphillips)](https://github.com/mphillips),
 [Ricky Lee Whittemore (@rickalee)](https://github.com/rickalee),
 [Harsh Gupta (@cazy8)](https://github.com/cazy8),
+[Thorsten Ott (@tott)](https://github.com/tott),
+[@MomoFadaly](https://github.com/MomoFadaly),
+[Siddharth Thevaril (@Sidsector9)](https://github.com/Sidsector9),
 and
 [Felipe Elia (@felipeelia)](https://github.com/felipeelia).
 

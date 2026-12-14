@@ -22,21 +22,26 @@ export default defineConfig({
 	retries: process.env.CI ? 2 : 0,
 	/* Opt out of parallel tests on CI. */
 	workers: process.env.CI ? 1 : undefined,
-	/* Reporter to use. See https://playwright.dev/docs/test-reporters */
-	reporter: 'html',
+	/* Reporter to use. See https://playwright.dev/docs/test-reporters
+	 * On CI, also list each test's result in the log: the HTML report is only uploaded
+	 * when the run fails. */
+	reporter: process.env.CI ? [['list'], ['html']] : 'html',
 	/* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
 	use: {
 		/* Base URL to use in actions like `await page.goto('/')`. */
 		baseURL: 'http://localhost:8889',
 
-		/* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
-		trace: 'on-first-retry',
+		/* Recording a trace or video slows every test down, even when the
+		 * recording is thrown away because the test passed. On CI, where failed
+		 * tests are retried, record only the first retry: a test that fails
+		 * every attempt still leaves a trace and a video. Locally there are no
+		 * retries, so keep the recording of any failed test. */
+		trace: process.env.CI ? 'on-first-retry' : 'retain-on-failure',
 
 		// Capture screenshot after each test failure.
 		screenshot: 'only-on-failure',
 
-		// Record video only when retrying a test for the first time.
-		video: 'retain-on-failure',
+		video: process.env.CI ? 'on-first-retry' : 'retain-on-failure',
 	},
 
 	/* Configure projects for major browsers */
