@@ -434,7 +434,7 @@ class Post extends Indexable {
 	 * Vectors are large (a post can have dozens of chunks of 1,536 floats), so a whole batch
 	 * is never loaded at once.
 	 *
-	 * Runs on the `ep_pre_prepare_documents` action (ElasticPress 5.4+). Without it, each
+	 * Runs on the `ep_pre_prepare_documents` action (ElasticPress 5.3.7+). Without it, each
 	 * post is looked up when it is prepared.
 	 *
 	 * @since 2.6.0
@@ -573,8 +573,8 @@ class Post extends Indexable {
 		$elasticsearch = \ElasticPress\Elasticsearch::factory();
 
 		try {
-			// ElasticPress 5.4+ can ask for source fields.
-			if ( defined( 'EP_VERSION' ) && version_compare( EP_VERSION, '5.4.0', '>=' ) ) {
+			// ElasticPress 5.3.7+ can ask for source fields.
+			if ( defined( 'EP_VERSION' ) && version_compare( EP_VERSION, '5.3.7', '>=' ) ) {
 				$documents = $elasticsearch->get_documents( $index, 'post', $post_ids, $fields );
 
 				return is_array( $documents ) ? $documents : null;

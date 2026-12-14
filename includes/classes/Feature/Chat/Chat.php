@@ -162,11 +162,11 @@ class Chat extends Feature implements ConnectionTestable {
 	}
 
 	/**
-	 * Whether the installed ElasticPress is 5.4.0 or later, which the Chat settings screens need:
+	 * Whether the installed ElasticPress is 5.3.7 or later, which the Chat settings screens need:
 	 * collapsible boxes, the combobox and custom field types, and conditions with a list of values.
 	 *
-	 * It looks for the function 5.4.0 added, not at EP_VERSION: builds of ElasticPress develop
-	 * have this code but still report 5.3.x.
+	 * It looks for the function 5.3.7 added, not at EP_VERSION, so development builds with this
+	 * code are supported too.
 	 *
 	 * @return bool
 	 */
@@ -185,7 +185,7 @@ class Chat extends Feature implements ConnectionTestable {
 		// Temporarily disabled, not force disabled: Chat comes back by itself once ElasticPress is updated.
 		if ( ! static::is_elasticpress_supported() ) {
 			$status->code    = FeatureRequirementsStatus::TEMPORARILY_DISABLED;
-			$status->message = esc_html__( 'Chat requires ElasticPress 5.4.0 or later.', 'elasticpress-labs' );
+			$status->message = esc_html__( 'Chat requires ElasticPress 5.3.7 or later.', 'elasticpress-labs' );
 
 			return $status;
 		}
@@ -660,7 +660,7 @@ class Chat extends Feature implements ConnectionTestable {
 
 	/**
 	 * Hooks for the ElasticPress features screen, which renders the Chat settings whether or not
-	 * Chat is on. Does nothing before ElasticPress 5.4.0, where Chat is unavailable.
+	 * Chat is on. Does nothing before ElasticPress 5.3.7, where Chat is unavailable.
 	 *
 	 * @return void
 	 */

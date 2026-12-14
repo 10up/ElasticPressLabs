@@ -986,17 +986,17 @@ class TestChatSettings extends BaseTestCase {
 	}
 
 	/**
-	 * Before ElasticPress 5.4.0, Chat is unavailable: it says so, comes back once ElasticPress is
+	 * Before ElasticPress 5.3.7, Chat is unavailable: it says so, comes back once ElasticPress is
 	 * updated, and has no settings fields the screen cannot render.
 	 *
 	 * @group chat
 	 */
-	public function test_chat_needs_elasticpress_5_4() {
+	public function test_chat_needs_elasticpress_5_3_7() {
 		add_filter( 'ep_chat_ai_available', '__return_true' );
 
 		$old = new class() extends \ElasticPressLabs\Feature\Chat\Chat {
 			/**
-			 * As ElasticPress before 5.4.0.
+			 * As ElasticPress before 5.3.7.
 			 *
 			 * @return bool
 			 */
@@ -1009,13 +1009,13 @@ class TestChatSettings extends BaseTestCase {
 
 		// Not force disabled: ElasticPress would not turn Chat back on after an update.
 		$this->assertSame( FeatureRequirementsStatus::TEMPORARILY_DISABLED, $status->code );
-		$this->assertStringContainsString( 'ElasticPress 5.4.0', $status->message );
+		$this->assertStringContainsString( 'ElasticPress 5.3.7', $status->message );
 		$this->assertSame( [ 'active' ], wp_list_pluck( $old->get_settings_schema(), 'key' ) );
 
 		$current = new \ElasticPressLabs\Feature\Chat\Chat();
 
 		$this->assertTrue( \ElasticPressLabs\Feature\Chat\Chat::is_elasticpress_supported() );
-		$this->assertStringNotContainsString( 'ElasticPress 5.4.0', (string) $current->requirements_status()->message );
+		$this->assertStringNotContainsString( 'ElasticPress 5.3.7', (string) $current->requirements_status()->message );
 		$this->assertNotEmpty( $current->get_settings_schema() );
 	}
 }
