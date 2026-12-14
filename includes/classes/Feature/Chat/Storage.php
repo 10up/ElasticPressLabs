@@ -453,7 +453,8 @@ class Storage {
 		 */
 		$args = apply_filters( 'ep_chat_create_conversation_args', $args, $title );
 
-		return wp_insert_post( $args, true );
+		// The WordPress write functions unslash what they get, so a backslash would be lost.
+		return wp_insert_post( wp_slash( $args ), true );
 	}
 
 	/**
@@ -1081,7 +1082,7 @@ class Storage {
 		}
 
 		if ( ! empty( $payload ) ) {
-			update_comment_meta( $comment_id, self::META_PAYLOAD, $payload );
+			update_comment_meta( $comment_id, self::META_PAYLOAD, wp_slash( $payload ) );
 		}
 
 		return $comment_id;
@@ -1150,7 +1151,7 @@ class Storage {
 		}
 
 		update_comment_meta( $question_id, self::META_BOT_ID, $bot_id );
-		update_comment_meta( $question_id, self::META_MESSAGES, $messages );
+		update_comment_meta( $question_id, self::META_MESSAGES, wp_slash( $messages ) );
 
 		return true;
 	}
@@ -1260,6 +1261,38 @@ class Storage {
 	}
 
 	/**
+	 * Get the user a turn is stored under.
+	 *
+	 * A question belongs to the user sending it. An answer belongs to the user who asked its
+	 * question: it can be stored in a background job, where the current user is whoever
+	 * triggered the queue, or nobody.
+	 *
+	 * @param int    $conversation_id Conversation post ID.
+	 * @param string $type            Comment type.
+	 * @param int    $parent_id       Parent comment ID.
+	 * @return \WP_User
+	 */
+	protected function get_turn_author( int $conversation_id, string $type, int $parent_id ): \WP_User {
+		if ( self::COMMENT_TYPE_ANSWER !== $type || ! $parent_id ) {
+			return wp_get_current_user();
+		}
+
+		$question = get_comment( $parent_id );
+
+		if (
+			! $question
+			|| self::COMMENT_TYPE_QUESTION !== $question->comment_type
+			|| (int) $question->comment_post_ID !== $conversation_id
+		) {
+			return wp_get_current_user();
+		}
+
+		$asker = get_userdata( (int) $question->user_id );
+
+		return $asker ? $asker : new \WP_User( 0 );
+	}
+
+	/**
 	 * Insert a turn comment.
 	 *
 	 * @param int    $conversation_id Conversation post ID.
@@ -1287,17 +1320,18 @@ class Storage {
 			);
 		}
 
-		$user = wp_get_current_user();
+		$user = $this->get_turn_author( $conversation_id, $type, $parent_id );
 
+		// wp_insert_comment() unslashes what it gets, so a backslash would be lost.
 		$comment_id = wp_insert_comment(
 			[
 				'comment_post_ID'      => $conversation_id,
-				'comment_content'      => $content,
+				'comment_content'      => wp_slash( $content ),
 				'comment_type'         => $type,
 				'comment_parent'       => $parent_id,
 				'comment_approved'     => self::TURN_STATUS,
 				'user_id'              => $user->ID,
-				'comment_author'       => $user->display_name ? $user->display_name : __( 'Chat', 'elasticpress-labs' ),
+				'comment_author'       => wp_slash( $user->display_name ? $user->display_name : __( 'Chat', 'elasticpress-labs' ) ),
 				// The user ID says who asked. The address would be one more copy of it to protect.
 				'comment_author_email' => '',
 				'comment_author_url'   => '',
