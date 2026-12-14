@@ -30,6 +30,7 @@ function setup() {
 	add_filter( 'ep_user_register_feature', '__return_false' );
 
 	add_filter( 'ep_feature_groups', $n( 'add_feature_groups' ) );
+	add_filter( 'ep_status_report_reports', [ '\ElasticPressLabs\StatusReport\Features', 'replace' ] );
 
 	// Chat conversations stay stored when the feature is off: their turns are always kept out of comments.
 	( new \ElasticPressLabs\Feature\Chat\Storage() )->protect_turns();
