@@ -219,6 +219,10 @@ class Chat {
 			unset( $payload['search']['generated_query'], $payload['search']['fallback_error'] );
 		}
 
+		if ( is_array( $payload['clarify'] ?? null ) ) {
+			unset( $payload['clarify']['model'] );
+		}
+
 		return $payload;
 	}
 
@@ -336,6 +340,9 @@ class Chat {
 
 		if ( $handle->is_complete() ) {
 			$reply = $handle->to_rest();
+
+			// The bot is for the pipeline: its settings (instructions, models) are not for who asks.
+			unset( $reply['bot'] );
 
 			if ( is_array( $reply['meta'] ?? null ) ) {
 				$reply['meta'] = self::without_technical_details( $reply['meta'] );
