@@ -47,11 +47,34 @@ class AISearchSummary {
 					'search_query' => [
 						'description'       => __( 'The search query.', 'elasticpress-labs' ),
 						'type'              => 'string',
+						'maxLength'         => $this->get_max_search_term_length(),
+						'validate_callback' => 'rest_validate_request_arg',
 						'sanitize_callback' => 'sanitize_text_field',
 					],
 				],
 			],
 		);
+	}
+
+	/**
+	 * The maximum length of the search term, in characters.
+	 *
+	 * @since 2.6.0
+	 * @return int
+	 */
+	protected function get_max_search_term_length(): int {
+		/**
+		 * Filters the maximum length of the search term the AI Search Summary endpoint accepts.
+		 *
+		 * The whole term is sent to the AI service. WordPress itself does not search for terms
+		 * longer than 1600 characters: with a higher limit, those get a summary of no posts.
+		 *
+		 * @since 2.6.0
+		 * @hook ep_ai_search_summary_max_search_term_length
+		 * @param {int} $length Maximum length, in characters. Default 1600.
+		 * @return {int} New maximum length.
+		 */
+		return max( 1, (int) apply_filters( 'ep_ai_search_summary_max_search_term_length', 1600 ) );
 	}
 
 	/**
@@ -61,7 +84,7 @@ class AISearchSummary {
 	 * @return object|\WP_Error
 	 */
 	public function get_ai_search_summary_response( \WP_REST_Request $request ) {
-		$ai_response = $this->feature->get_ai_response( $request['search_query'], $request['search_vectors'] ?? null );
+		$ai_response = $this->feature->get_ai_response( $request['search_query'] );
 
 		if ( ! is_wp_error( $ai_response ) ) {
 			$class = 'ep-ai-search-summary-success';
