@@ -27,6 +27,13 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class Chat {
 	/**
+	 * Most characters a question can have.
+	 *
+	 * @var int
+	 */
+	public const MAX_QUESTION_LENGTH = 2000;
+
+	/**
 	 * Register routes.
 	 *
 	 * @return void
@@ -59,6 +66,8 @@ class Chat {
 							'description'       => __( 'The user question.', 'elasticpress-labs' ),
 							'type'              => 'string',
 							'required'          => true,
+							'maxLength'         => self::MAX_QUESTION_LENGTH,
+							'validate_callback' => 'rest_validate_request_arg',
 							'sanitize_callback' => 'sanitize_textarea_field',
 						],
 						'ep_chat_id' => [
@@ -289,6 +298,8 @@ class Chat {
 				$accepted = $storage->accept_question( $question, $ep_chat_id, $client_key );
 
 				if ( ! is_wp_error( $accepted ) ) {
+					$admission->record_question( $user_id );
+
 					// The bot is stored here, inside the lock, so an identical question that arrives next can match it.
 					$storage->set_job_context( (int) $accepted['question_id'], $bot_id, [] );
 				}

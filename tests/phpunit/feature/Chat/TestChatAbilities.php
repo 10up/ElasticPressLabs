@@ -294,6 +294,40 @@ class TestChatAbilities extends BaseTestCase {
 	}
 
 	/**
+	 * Searches over the hourly limit are refused before anything is searched.
+	 *
+	 * @group chat
+	 */
+	public function test_search_has_an_hourly_limit() {
+		$this->bots->create( 'Default', Bots::MODE_SYNC );
+
+		add_filter(
+			'ep_chat_max_searches_per_hour',
+			static function () {
+				return 1;
+			}
+		);
+
+		$retrieved = 0;
+		$count     = function ( $pre ) use ( &$retrieved ) {
+			++$retrieved;
+			return $pre;
+		};
+		add_filter( 'ep_chat_retrieve', $count );
+
+		$first  = $this->execute_ability( Abilities::SEARCH, [ 'query' => 'cash' ] );
+		$second = $this->execute_ability( Abilities::SEARCH, [ 'query' => 'trust' ] );
+
+		remove_filter( 'ep_chat_retrieve', $count );
+
+		$this->assertArrayHasKey( 'results', $first );
+		$this->assertWPError( $second );
+		$this->assertSame( 'ep_chat_rate_limited', $second->get_error_code() );
+		$this->assertSame( 429, $second->get_error_data()['status'] );
+		$this->assertSame( 1, $retrieved );
+	}
+
+	/**
 	 * An answer: stored in History, with citations and the cited sources only (what the Sources
 	 * rail shows), even for an async bot (the ask runs in the request).
 	 *

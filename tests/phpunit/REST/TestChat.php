@@ -1079,6 +1079,100 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 	}
 
 	/**
+	 * Trashing the conversation of a running question does not make room for another one.
+	 *
+	 * @group rest
+	 * @group chat
+	 */
+	public function test_in_flight_cap_counts_trashed_conversations() {
+		$this->register_chat_routes();
+		$this->authenticate_chat_user();
+
+		$bot   = $this->create_bot( 'Async', Bots::MODE_WP_ASYNC );
+		$first = $this->post_question( $bot, 'What is ElasticPress?' );
+
+		$this->assertSame( 202, $first->get_status() );
+
+		wp_trash_post( (int) $first->get_data()['ep_chat_id'] );
+
+		$this->assertSame( 429, $this->post_question( $bot, 'What is a feature?' )->get_status() );
+
+		// The same question is not joined to the one in the trash either.
+		$this->assertSame( 429, $this->post_question( $bot, 'What is ElasticPress?' )->get_status() );
+	}
+
+	/**
+	 * The hourly limit counts the questions accepted, whatever the user does to their
+	 * conversations afterwards. Refused questions are not counted.
+	 *
+	 * @group rest
+	 * @group chat
+	 */
+	public function test_hourly_cap_survives_trash_delete_and_edits() {
+		$this->register_chat_routes();
+		$this->authenticate_chat_user();
+
+		add_filter(
+			'ep_chat_max_questions_per_hour',
+			static function () {
+				return 2;
+			}
+		);
+		// Questions stay queued in the test, so they must not hit the other cap.
+		add_filter(
+			'ep_chat_max_in_flight',
+			static function () {
+				return 5;
+			}
+		);
+
+		$bot    = $this->create_bot( 'Async', Bots::MODE_WP_ASYNC );
+		$first  = $this->post_question( $bot, 'What is ElasticPress?' )->get_data();
+		$second = $this->post_question( $bot, 'What is a feature?' )->get_data();
+
+		$this->assertNotEmpty( $first['ep_chat_id'] );
+		$this->assertNotEmpty( $second['ep_chat_id'] );
+
+		$refused = $this->post_question( $bot, 'What is a sync?' );
+
+		$this->assertSame( 429, $refused->get_status() );
+		$this->assertStringContainsString( 'You have asked 2 questions in the last hour', $refused->get_data()['message'] );
+
+		// What reset the count when it came from the stored questions.
+		wp_update_comment(
+			[
+				'comment_ID'       => (int) $first['question_id'],
+				'comment_date'     => '2000-01-01 00:00:00',
+				'comment_date_gmt' => '2000-01-01 00:00:00',
+			]
+		);
+		wp_trash_post( (int) $first['ep_chat_id'] );
+		wp_delete_post( (int) $second['ep_chat_id'], true );
+
+		$this->assertSame( 429, $this->post_question( $bot, 'What is a sync?' )->get_status() );
+	}
+
+	/**
+	 * A question has a maximum length, the same the ask ability has.
+	 *
+	 * @group rest
+	 * @group chat
+	 */
+	public function test_question_has_a_maximum_length() {
+		$this->register_chat_routes();
+		$this->authenticate_chat_user();
+
+		$bot      = $this->create_bot( 'Async', Bots::MODE_WP_ASYNC );
+		$response = $this->post_question( $bot, str_repeat( 'a', \ElasticPressLabs\REST\Chat::MAX_QUESTION_LENGTH + 1 ) );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		$this->assertSame( 0, $this->count_conversations() );
+
+		$this->assertSame( 202, $this->post_question( $bot, str_repeat( 'a', \ElasticPressLabs\REST\Chat::MAX_QUESTION_LENGTH ) )->get_status() );
+	}
+
+	/**
 	 * The cap is filterable.
 	 *
 	 * @group rest
