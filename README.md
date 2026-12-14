@@ -35,6 +35,12 @@ Answer questions in wp-admin from your published content, with the sources of ea
 
 Use the AI Search Summary block in your search results page to display an AI-generated summary of the search results.
 
+The block gets the summary from the `elasticpress-labs/v1/ai-search-summary` REST API endpoint. As the block is displayed to all visitors, the endpoint is public, and every request to it sends a request to the AI service set in the feature. Depending on your traffic, consider:
+
+* caching the summaries, returning the stored one with the `ep_ai_search_summary_pre_response` filter and storing new ones with the `ep_ai_search_summary_post_response` action;
+* limiting the number of requests to that endpoint in your server, firewall, or CDN;
+* refusing search terms with the `ep_ai_search_summary_is_valid_search_term` filter.
+
 ### Boolean Search Operators
 
 Allow users to search using boolean operators such as AND, OR, NOT, and double quotes.
@@ -46,6 +52,8 @@ If using the Co-Authors Plus plugin and the Protected Content feature, enable th
 ### External Content
 
 List meta keys containing a path or a URL, and ElasticPress will index the content of that path or URL. For example, for a meta key called `meta_key` with `https://wordpress.org/news/wp-json/wp/v2/posts/16837` as its value, the JSON returned by that REST API endpoint will be indexed in a meta key called `ep_external_content_meta_key`.
+
+ElasticPress reads whatever path or URL is stored in the listed meta keys, including files and addresses only the server can reach. Anyone who can edit a post can change its custom fields, so only list meta keys that untrusted users cannot edit, such as keys that start with an underscore (`_`).
 
 ### Geo Location
 

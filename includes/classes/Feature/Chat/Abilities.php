@@ -362,6 +362,13 @@ class Abilities {
 			return $bot;
 		}
 
+		// Searches call the embeddings service and, with some search methods, a model.
+		$admitted = ( new Jobs\Admission() )->admit_search( get_current_user_id() );
+
+		if ( is_wp_error( $admitted ) ) {
+			return $admitted;
+		}
+
 		$posts = ( new Retriever() )->search( $query, $bot );
 
 		if ( is_wp_error( $posts ) ) {
@@ -637,7 +644,7 @@ class Abilities {
 					'type'        => 'string',
 					'description' => __( 'The question, in plain words.', 'elasticpress-labs' ),
 					'minLength'   => 1,
-					'maxLength'   => 2000,
+					'maxLength'   => \ElasticPressLabs\REST\Chat::MAX_QUESTION_LENGTH,
 				],
 				'bot_id'          => [
 					'type'        => 'integer',

@@ -89,10 +89,7 @@ class SyncManager extends SyncManagerAbstract {
 			return;
 		}
 
-		if ( ! current_user_can( 'edit_user', $user_id ) ) {
-			return;
-		}
-
+		// No capability check: WordPress has already decided to delete the user, and WP-CLI and cron have no current user.
 		Indexables::factory()->get( 'user' )->delete( $user_id, false );
 	}
 

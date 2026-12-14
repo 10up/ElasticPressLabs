@@ -10,6 +10,7 @@ namespace ElasticPressLabs;
 
 use ElasticPress\Features;
 use ElasticPress\Utils;
+use ElasticPressLabs\Feature\Chat\Storage;
 
 /**
  * Runs the routines needed when ElasticPress Labs is updated.
@@ -115,6 +116,10 @@ class Upgrades {
 				'vector_embeddings_mapping' => [
 					'label'    => __( 'Add missing Vector Embeddings fields to the post index mapping', 'elasticpress-labs' ),
 					'callback' => [ $this, 'upgrade_vector_embeddings_mapping' ],
+				],
+				'chat_turns_status'         => [
+					'label'    => __( 'Store the turns of Chat conversations with their own comment status', 'elasticpress-labs' ),
+					'callback' => [ $this, 'upgrade_chat_turns_status' ],
 				],
 			],
 		];
@@ -628,5 +633,91 @@ class Upgrades {
 
 		// Skips the indices while the feature is inactive.
 		return $feature->ensure_mapping( $dry_run );
+	}
+
+	/**
+	 * Give the turns of Chat conversations stored by development versions of 2.6.0 their own
+	 * comment status, and remove the email address stored with them.
+	 *
+	 * Those versions stored the turns as approved comments. Turns of conversations in the trash
+	 * also get the new status when they are restored.
+	 *
+	 * @param bool $dry_run Report only.
+	 * @return array `status` and `message`.
+	 */
+	public function upgrade_chat_turns_status( bool $dry_run ): array {
+		global $wpdb;
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery
+		$comment_ids = array_map(
+			'intval',
+			$wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT comment_ID FROM {$wpdb->comments} WHERE comment_type IN ( %s, %s ) AND ( comment_approved = '1' OR comment_author_email <> '' )",
+					Storage::COMMENT_TYPE_QUESTION,
+					Storage::COMMENT_TYPE_ANSWER
+				)
+			)
+		);
+
+		$trashed = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT pm.post_id, pm.meta_value FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE p.post_type = %s AND pm.meta_key = '_wp_trash_meta_comments_status'",
+				Storage::POST_TYPE
+			)
+		);
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery
+
+		$restores = [];
+
+		foreach ( $trashed as $row ) {
+			$statuses = maybe_unserialize( $row->meta_value );
+
+			if ( is_array( $statuses ) && in_array( '1', array_map( 'strval', $statuses ), true ) ) {
+				$restores[ (int) $row->post_id ] = $statuses;
+			}
+		}
+
+		if ( ! $comment_ids && ! $restores ) {
+			return [
+				'status'  => self::SKIPPED,
+				'message' => __( 'No Chat turns to update.', 'elasticpress-labs' ),
+			];
+		}
+
+		if ( $dry_run ) {
+			return [
+				'status'  => self::PENDING,
+				/* translators: 1: number of turns, 2: number of conversations in the trash */
+				'message' => sprintf( __( 'Would update %1$d Chat turns, and %2$d conversations in the trash.', 'elasticpress-labs' ), count( $comment_ids ), count( $restores ) ),
+			];
+		}
+
+		foreach ( array_chunk( $comment_ids, 500 ) as $chunk ) {
+			$ids = implode( ',', array_map( 'intval', $chunk ) );
+
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->comments} SET comment_approved = %s WHERE comment_approved = '1' AND comment_ID IN ( {$ids} )", Storage::TURN_STATUS ) );
+			$wpdb->query( "UPDATE {$wpdb->comments} SET comment_author_email = '' WHERE comment_ID IN ( {$ids} )" );
+			// phpcs:enable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+			clean_comment_cache( $chunk );
+		}
+
+		foreach ( $restores as $post_id => $statuses ) {
+			foreach ( $statuses as $comment_id => $status ) {
+				if ( '1' === (string) $status ) {
+					$statuses[ $comment_id ] = Storage::TURN_STATUS;
+				}
+			}
+
+			update_post_meta( $post_id, '_wp_trash_meta_comments_status', $statuses );
+		}
+
+		return [
+			'status'  => self::APPLIED,
+			/* translators: 1: number of turns, 2: number of conversations in the trash */
+			'message' => sprintf( __( 'Updated %1$d Chat turns, and %2$d conversations in the trash.', 'elasticpress-labs' ), count( $comment_ids ), count( $restores ) ),
+		];
 	}
 }

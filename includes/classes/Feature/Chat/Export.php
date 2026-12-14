@@ -138,7 +138,7 @@ class Export {
 				'post__in' => $ids,
 				'type__in' => [ Storage::COMMENT_TYPE_QUESTION, Storage::COMMENT_TYPE_ANSWER ],
 				// Turns of a trashed conversation are `post-trashed`.
-				'status'   => [ 'approve', 'post-trashed' ],
+				'status'   => [ Storage::TURN_STATUS, 'post-trashed' ],
 				'orderby'  => 'comment_ID',
 				'order'    => 'ASC',
 			]
@@ -228,7 +228,8 @@ class Export {
 		}
 
 		$payload = get_comment_meta( $comment->comment_ID, Storage::META_PAYLOAD, true );
-		$payload = is_array( $payload ) ? $payload : [];
+		// The models, the instructions, what question intent read, and the generated query are for who can manage chat bots, as in the Ask screen.
+		$payload = \ElasticPressLabs\REST\Chat::without_technical_details( is_array( $payload ) ? $payload : [] );
 		$status  = (string) get_comment_meta( (int) $comment->comment_parent, Storage::META_STATUS, true );
 		$outcome = [
 			Storage::STATUS_DONE    => 'answered',

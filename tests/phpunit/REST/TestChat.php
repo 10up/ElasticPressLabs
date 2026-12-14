@@ -216,7 +216,7 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 		$response = $this->controller->create_reply( $request );
 
 		$this->assertSame( 'Reply to: What is ElasticPress?', $response['content'] );
-		$this->assertSame( $bot, $response['bot'] );
+		$this->assertArrayNotHasKey( 'bot', $response );
 		$this->assertCount( 1, $response['hits'] );
 		$this->assertSame( $post_id, $response['hits'][0]['id'] );
 		$this->assertSame( Storage::POST_TYPE, get_post_type( $response['ep_chat_id'] ) );
@@ -302,7 +302,87 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 
 		$this->assertCount( 2, $loaded['turns'] );
 		$this->assertSame( Storage::STATUS_ERROR, $loaded['turns'][1]['status'] );
-		$this->assertSame( 'No model', $loaded['turns'][1]['content'] );
+		$this->assertSame( 'The assistant could not generate a reply.', $loaded['turns'][1]['content'] );
+		$this->assertSame( 'No model', $loaded['turns'][1]['payload']['provider_error'] );
+	}
+
+	/**
+	 * The AI provider's own error message is only for users who can manage chat bots, next to
+	 * the general message everyone gets: in the reply of a sync bot, and in the stored conversation.
+	 *
+	 * @group rest
+	 * @group chat
+	 */
+	public function test_provider_error_needs_bot_management() {
+		$bot     = $this->create_bot();
+		$post_id = $this->factory()->post->create( [ 'post_title' => 'ElasticPress Guide' ] );
+		$secret  = 'Network error occurred while sending request to https://gateway.internal:8443/v1/chat: timeout';
+
+		( new Storage() )->register_post_type();
+
+		add_filter(
+			'ep_chat_retrieve',
+			static function () use ( $post_id ) {
+				return [ get_post( $post_id ) ];
+			}
+		);
+		add_filter(
+			'ep_chat_generate_text',
+			static function () use ( $secret ) {
+				return new \WP_Error( 'prompt_network_error', $secret );
+			}
+		);
+
+		$ask = function () use ( $bot ) {
+			$request = new \WP_REST_Request( 'POST', '/elasticpress-labs/v1/chat' );
+			$request->set_param( 'question', 'What is ElasticPress?' );
+			$request->set_param( 'bot_id', $bot['id'] );
+
+			return $this->controller->create_reply( $request );
+		};
+
+		$this->login_as_role( 'editor' );
+
+		$this->assertFalse( Capabilities::current_user_can( Capabilities::MANAGE_BOTS ) );
+
+		$error = $ask();
+
+		$this->assertWPError( $error );
+		$this->assertSame( 'prompt_network_error', $error->get_error_code() );
+		$this->assertSame( 'The assistant could not generate a reply.', $error->get_error_message() );
+		$this->assertSame( 502, $error->get_error_data()['status'] );
+		$this->assertStringNotContainsString( 'gateway.internal', wp_json_encode( [ $error->get_error_message(), $error->get_error_data() ] ) );
+
+		$ep_chat_id = (int) $error->get_error_data()['ep_chat_id'];
+		$get        = new \WP_REST_Request( 'GET', '/elasticpress-labs/v1/chat/' . $ep_chat_id );
+		$get->set_param( 'ep_chat_id', $ep_chat_id );
+
+		$stored = $this->controller->get_item( $get );
+
+		$this->assertSame( 'The assistant could not generate a reply.', $stored['turns'][1]['content'] );
+		$this->assertStringNotContainsString( 'gateway.internal', wp_json_encode( $stored ) );
+
+		// A bot manager reads the same conversation, and asks.
+		$admin = $this->authenticate_chat_user();
+		wp_update_post(
+			[
+				'ID'          => $ep_chat_id,
+				'post_author' => $admin,
+			]
+		);
+
+		$this->assertTrue( Capabilities::current_user_can( Capabilities::MANAGE_BOTS ) );
+
+		$stored = $this->controller->get_item( $get );
+
+		$this->assertSame( 'The assistant could not generate a reply.', $stored['turns'][1]['content'] );
+		$this->assertSame( $secret, $stored['turns'][1]['payload']['provider_error'] );
+
+		$error = $ask();
+
+		$this->assertWPError( $error );
+		$this->assertSame( 'The assistant could not generate a reply.', $error->get_error_message() );
+		$this->assertSame( $secret, $error->get_error_data()['provider_error'] );
 	}
 
 	/**
@@ -526,13 +606,18 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 		add_filter(
 			'ep_chat_message_meta',
 			static function ( $payload ) {
-				$payload['intent'] = [ 'kind' => 'question' ];
-				$payload['search'] = [
+				$payload['intent']  = [ 'kind' => 'question' ];
+				$payload['search']  = [
 					'algorithm'           => '3.5',
 					'requested_algorithm' => 'ai_query',
 					'fallback'            => 'es_error',
 					'fallback_error'      => 'ep_chat_retrieve_failed',
 					'generated_query'     => [ 'query' => [ 'match_all' => [] ] ],
+				];
+				$payload['clarify'] = [
+					'prompt'  => 'Which one?',
+					'options' => [ 'A', 'B' ],
+					'model'   => 'provider/clarifier-model',
 				];
 
 				return $payload;
@@ -558,11 +643,25 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 		$this->assertArrayNotHasKey( 'models', $reply['meta'] );
 		$this->assertArrayNotHasKey( 'intent', $reply['meta'] );
 		$this->assertArrayNotHasKey( 'instructions', $reply['meta'] );
+		$this->assertSame(
+			[
+				'prompt'  => 'Which one?',
+				'options' => [ 'A', 'B' ],
+			],
+			$reply['meta']['clarify']
+		);
+
+		// The bot and its settings are not in the reply either.
+		$this->assertArrayNotHasKey( 'bot', $reply );
+		$this->assertStringNotContainsString( 'answer_instructions', wp_json_encode( $reply ) );
 
 		$get = new \WP_REST_Request( 'GET', '/elasticpress-labs/v1/chat/' . $reply['ep_chat_id'] );
 		$get->set_param( 'ep_chat_id', $reply['ep_chat_id'] );
 
-		$this->assertSame( $plain, $this->controller->get_item( $get )['turns'][1]['payload']['search'] );
+		$stored = $this->controller->get_item( $get )['turns'][1]['payload'];
+
+		$this->assertSame( $plain, $stored['search'] );
+		$this->assertArrayNotHasKey( 'model', $stored['clarify'] );
 
 		// A bot manager reading the same conversation gets everything.
 		$admin = $this->authenticate_chat_user();
@@ -580,6 +679,7 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 		$this->assertArrayHasKey( 'generated_query', $payload['search'] );
 		$this->assertArrayHasKey( 'models', $payload );
 		$this->assertSame( [ 'kind' => 'question' ], $payload['intent'] );
+		$this->assertSame( 'provider/clarifier-model', $payload['clarify']['model'] );
 	}
 
 	/**
@@ -979,6 +1079,100 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 	}
 
 	/**
+	 * Trashing the conversation of a running question does not make room for another one.
+	 *
+	 * @group rest
+	 * @group chat
+	 */
+	public function test_in_flight_cap_counts_trashed_conversations() {
+		$this->register_chat_routes();
+		$this->authenticate_chat_user();
+
+		$bot   = $this->create_bot( 'Async', Bots::MODE_WP_ASYNC );
+		$first = $this->post_question( $bot, 'What is ElasticPress?' );
+
+		$this->assertSame( 202, $first->get_status() );
+
+		wp_trash_post( (int) $first->get_data()['ep_chat_id'] );
+
+		$this->assertSame( 429, $this->post_question( $bot, 'What is a feature?' )->get_status() );
+
+		// The same question is not joined to the one in the trash either.
+		$this->assertSame( 429, $this->post_question( $bot, 'What is ElasticPress?' )->get_status() );
+	}
+
+	/**
+	 * The hourly limit counts the questions accepted, whatever the user does to their
+	 * conversations afterwards. Refused questions are not counted.
+	 *
+	 * @group rest
+	 * @group chat
+	 */
+	public function test_hourly_cap_survives_trash_delete_and_edits() {
+		$this->register_chat_routes();
+		$this->authenticate_chat_user();
+
+		add_filter(
+			'ep_chat_max_questions_per_hour',
+			static function () {
+				return 2;
+			}
+		);
+		// Questions stay queued in the test, so they must not hit the other cap.
+		add_filter(
+			'ep_chat_max_in_flight',
+			static function () {
+				return 5;
+			}
+		);
+
+		$bot    = $this->create_bot( 'Async', Bots::MODE_WP_ASYNC );
+		$first  = $this->post_question( $bot, 'What is ElasticPress?' )->get_data();
+		$second = $this->post_question( $bot, 'What is a feature?' )->get_data();
+
+		$this->assertNotEmpty( $first['ep_chat_id'] );
+		$this->assertNotEmpty( $second['ep_chat_id'] );
+
+		$refused = $this->post_question( $bot, 'What is a sync?' );
+
+		$this->assertSame( 429, $refused->get_status() );
+		$this->assertStringContainsString( 'You have asked 2 questions in the last hour', $refused->get_data()['message'] );
+
+		// What reset the count when it came from the stored questions.
+		wp_update_comment(
+			[
+				'comment_ID'       => (int) $first['question_id'],
+				'comment_date'     => '2000-01-01 00:00:00',
+				'comment_date_gmt' => '2000-01-01 00:00:00',
+			]
+		);
+		wp_trash_post( (int) $first['ep_chat_id'] );
+		wp_delete_post( (int) $second['ep_chat_id'], true );
+
+		$this->assertSame( 429, $this->post_question( $bot, 'What is a sync?' )->get_status() );
+	}
+
+	/**
+	 * A question has a maximum length, the same the ask ability has.
+	 *
+	 * @group rest
+	 * @group chat
+	 */
+	public function test_question_has_a_maximum_length() {
+		$this->register_chat_routes();
+		$this->authenticate_chat_user();
+
+		$bot      = $this->create_bot( 'Async', Bots::MODE_WP_ASYNC );
+		$response = $this->post_question( $bot, str_repeat( 'a', \ElasticPressLabs\REST\Chat::MAX_QUESTION_LENGTH + 1 ) );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		$this->assertSame( 0, $this->count_conversations() );
+
+		$this->assertSame( 202, $this->post_question( $bot, str_repeat( 'a', \ElasticPressLabs\REST\Chat::MAX_QUESTION_LENGTH ) )->get_status() );
+	}
+
+	/**
 	 * The cap is filterable.
 	 *
 	 * @group rest
@@ -1088,6 +1282,7 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 				[
 					'post_id' => $first['ep_chat_id'],
 					'type'    => Storage::COMMENT_TYPE_QUESTION,
+					'status'  => Storage::TURN_STATUS,
 					'count'   => true,
 				]
 			)
@@ -1149,6 +1344,7 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 				[
 					'post_id' => $first['ep_chat_id'],
 					'type'    => Storage::COMMENT_TYPE_QUESTION,
+					'status'  => Storage::TURN_STATUS,
 					'count'   => true,
 				]
 			)

@@ -8,12 +8,82 @@ import { Lexer } from 'marked';
 /**
  * WordPress dependencies.
  */
-import { useMemo, WPElement } from '@wordpress/element';
+import { Component, useMemo, WPElement } from '@wordpress/element';
+import { __, sprintf } from '@wordpress/i18n';
+
+/**
+ * Internal dependencies.
+ */
+import { siteHosts } from '../config';
 
 /**
  * Link protocols an answer may use. Anything else renders as plain text.
  */
 const SAFE_URL = /^(https?:|mailto:)/i;
+
+/**
+ * Get the host of a link that leaves this site. The model writes its answer from indexed
+ * content and from the question, so either can make it link anywhere: the reader should see
+ * that a link goes somewhere else before following it.
+ *
+ * @param {string} href Link URL.
+ * @returns {string} The host name, or an empty string for a link to this site or an email.
+ */
+export const getExternalHost = (href) => {
+	let url;
+
+	try {
+		url = new URL(href, window.location.href);
+	} catch (e) {
+		return '';
+	}
+
+	if (!/^https?:$/.test(url.protocol)) {
+		return '';
+	}
+
+	const host = url.hostname.toLowerCase();
+
+	return host === window.location.hostname.toLowerCase() || siteHosts.includes(host) ? '' : host;
+};
+
+/**
+ * Link in an answer. Links to other sites get an arrow and their host name.
+ *
+ * @param {object} props Component props.
+ * @param {string} props.href Link URL.
+ * @param {Array} props.children Link text.
+ * @returns {WPElement}
+ */
+const Link = ({ href, children }) => {
+	const externalHost = getExternalHost(href);
+
+	return (
+		<a
+			className={externalHost ? 'ep-ai-chat-markdown__external-link' : undefined}
+			href={href}
+			rel="noreferrer noopener"
+			target="_blank"
+			title={externalHost || undefined}
+		>
+			{children}
+			{externalHost ? (
+				<>
+					<span aria-hidden="true" className="ep-ai-chat-markdown__external-icon">
+						↗
+					</span>
+					<span className="screen-reader-text">
+						{sprintf(
+							/* translators: %s: Host name of the linked site. */
+							__('(external site: %s)', 'elasticpress-labs'),
+							externalHost,
+						)}
+					</span>
+				</>
+			) : null}
+		</a>
+	);
+};
 
 /**
  * Read-only task list checkbox.
@@ -63,9 +133,9 @@ const renderInline = (tokens, renderText, key) =>
 				}
 
 				return (
-					<a href={token.href} key={id} rel="noreferrer noopener" target="_blank">
+					<Link href={token.href} key={id}>
 						{renderInline(token.tokens, renderText, id)}
-					</a>
+					</Link>
 				);
 			case 'text':
 				return token.tokens
@@ -175,17 +245,115 @@ const renderBlocks = (tokens, renderText, key) =>
 	});
 
 /**
+ * Answer text as plain paragraphs, for when the Markdown cannot be read or rendered.
+ *
+ * @param {object} props Component props.
+ * @param {string} props.content Answer text.
+ * @param {Function} props.renderText Renders a text leaf.
+ * @returns {WPElement}
+ */
+const PlainText = ({ content, renderText }) => (
+	<div className="ep-ai-chat-markdown ep-ai-chat-markdown--plain">
+		{String(content || '')
+			.split(/\n{2,}/)
+			.map((paragraph, index) => (
+				// eslint-disable-next-line react/no-array-index-key -- Split text is static, so its position is a stable key.
+				<p key={`plain-${index}`}>{renderText(paragraph, `plain-${index}`)}</p>
+			))}
+	</div>
+);
+
+/**
+ * Shows the answer as plain text if rendering its Markdown throws, so one answer does not take
+ * down the whole screen.
+ */
+class MarkdownBoundary extends Component {
+	/**
+	 * Constructor.
+	 *
+	 * @param {object} props Component props.
+	 */
+	constructor(props) {
+		super(props);
+		this.state = { failed: false };
+	}
+
+	/**
+	 * Remember that rendering failed.
+	 *
+	 * @returns {object} New state.
+	 */
+	static getDerivedStateFromError() {
+		return { failed: true };
+	}
+
+	/**
+	 * Try the Markdown again when the text changes.
+	 *
+	 * @param {object} previous Previous props.
+	 * @returns {void}
+	 */
+	componentDidUpdate(previous) {
+		const { failed } = this.state;
+		const { content } = this.props;
+
+		if (failed && previous.content !== content) {
+			// eslint-disable-next-line react/no-did-update-set-state -- Reset only when the text changes.
+			this.setState({ failed: false });
+		}
+	}
+
+	/**
+	 * Render the Markdown, or the plain text after a failure.
+	 *
+	 * @returns {WPElement}
+	 */
+	render() {
+		const { children, content, renderText } = this.props;
+		const { failed } = this.state;
+
+		return failed ? <PlainText content={content} renderText={renderText} /> : children;
+	}
+}
+
+/**
+ * The Markdown, or the plain text when `marked` cannot read it (for example, nesting too deep
+ * for its parser).
+ *
+ * @param {object} props Component props.
+ * @param {string} props.content Markdown text.
+ * @param {Function} props.renderText Renders a text leaf.
+ * @returns {WPElement}
+ */
+const MarkdownBody = ({ content, renderText }) => {
+	// Parse only when the text changes: the thread re-renders on every poll.
+	const tokens = useMemo(() => {
+		try {
+			return Lexer.lex(content || '', { gfm: true, breaks: true });
+		} catch (error) {
+			return null;
+		}
+	}, [content]);
+
+	if (!tokens) {
+		return <PlainText content={content} renderText={renderText} />;
+	}
+
+	return <div className="ep-ai-chat-markdown">{renderBlocks(tokens, renderText, 'md')}</div>;
+};
+
+/**
  * Answer text as Markdown, rendered to React elements. No HTML string is
- * ever injected: raw HTML in the answer shows as text.
+ * ever injected: raw HTML in the answer shows as text. Text that cannot be
+ * read or rendered as Markdown shows as plain text.
  *
  * @param {object} props Component props.
  * @param {string} props.content Markdown text.
  * @param {Function} [props.renderText] Renders a text leaf. Defaults to the text itself.
  * @returns {WPElement}
  */
-export default ({ content, renderText = (text) => text }) => {
-	// Parse only when the text changes: the thread re-renders on every poll.
-	const tokens = useMemo(() => Lexer.lex(content || '', { gfm: true, breaks: true }), [content]);
-
-	return <div className="ep-ai-chat-markdown">{renderBlocks(tokens, renderText, 'md')}</div>;
-};
+export default ({ content, renderText = (text) => text }) => (
+	<MarkdownBoundary content={content} renderText={renderText}>
+		<MarkdownBody content={content} renderText={renderText} />
+	</MarkdownBoundary>
+);

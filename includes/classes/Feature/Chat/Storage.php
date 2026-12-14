@@ -32,6 +32,16 @@ class Storage {
 	public const COMMENT_TYPE_QUESTION = 'ep_chat_question';
 
 	/**
+	 * Comment status (`comment_approved`) of the turns.
+	 *
+	 * Turns are not approved comments: no comment query finds them unless it asks for this
+	 * status (or for any status), whether Chat is active or not.
+	 *
+	 * @var string
+	 */
+	public const TURN_STATUS = 'ep-chat';
+
+	/**
 	 * Answer comment type.
 	 *
 	 * @var string
@@ -151,10 +161,105 @@ class Storage {
 	 */
 	public function setup() {
 		add_action( 'init', [ $this, 'register_post_type' ] );
-		add_action( 'pre_get_comments', [ $this, 'exclude_chat_comments' ] );
+		$this->protect_turns();
 		add_filter( 'ep_indexable_post_types', [ $this, 'exclude_from_index' ] );
 		add_filter( 'map_meta_cap', [ $this, 'map_read_to_edit' ], 10, 4 );
 		add_filter( 'wp_untrash_post_status', [ $this, 'restore_previous_status' ], 10, 3 );
+	}
+
+	/**
+	 * Keep the turns out of what WordPress offers for comments: other comment queries, the
+	 * comment editing screens and APIs, and the comments REST routes.
+	 *
+	 * Hooked whenever ElasticPress Labs is loaded, not only while Chat is active: the stored
+	 * conversations stay when the feature is turned off or loses a requirement.
+	 *
+	 * @return void
+	 */
+	public function protect_turns() {
+		if ( has_action( 'pre_get_comments', [ self::class, 'exclude_chat_comments' ] ) ) {
+			return;
+		}
+
+		add_action( 'pre_get_comments', [ self::class, 'exclude_chat_comments' ] );
+		add_filter( 'map_meta_cap', [ self::class, 'deny_editing_turns' ], 10, 4 );
+		add_filter( 'rest_comment_query', [ self::class, 'exclude_turns_from_rest' ] );
+		add_filter( 'rest_request_before_callbacks', [ self::class, 'deny_rest_access_to_turns' ], 10, 3 );
+	}
+
+	/**
+	 * Whether a comment is a turn of a conversation.
+	 *
+	 * @param mixed $comment Comment, or its ID.
+	 * @return bool
+	 */
+	public static function is_turn( $comment ): bool {
+		$comment = get_comment( $comment );
+
+		return $comment instanceof \WP_Comment
+			&& in_array( $comment->comment_type, [ self::COMMENT_TYPE_QUESTION, self::COMMENT_TYPE_ANSWER ], true );
+	}
+
+	/**
+	 * Nobody edits a turn as a comment: not its author, who can edit the conversation, and not
+	 * who moderates comments. The conversation is a record of what was asked and answered.
+	 *
+	 * Chat writes the turns itself, without this capability.
+	 *
+	 * @param array  $caps    Primitive capabilities.
+	 * @param string $cap     Meta capability.
+	 * @param int    $user_id User ID.
+	 * @param array  $args    Capability args. The first is the comment ID.
+	 * @return array
+	 */
+	public static function deny_editing_turns( $caps, $cap, $user_id, $args ) {
+		if ( 'edit_comment' !== $cap || empty( $args[0] ) || ! self::is_turn( (int) $args[0] ) ) {
+			return $caps;
+		}
+
+		return [ 'do_not_allow' ];
+	}
+
+	/**
+	 * The comments REST collection never lists turns, whatever type or status is asked for.
+	 *
+	 * @param array $prepared_args Arguments of the comment query.
+	 * @return array
+	 */
+	public static function exclude_turns_from_rest( $prepared_args ) {
+		$prepared_args = (array) $prepared_args;
+
+		$prepared_args['type__not_in'] = array_values(
+			array_unique(
+				array_merge(
+					(array) ( $prepared_args['type__not_in'] ?? [] ),
+					[ self::COMMENT_TYPE_QUESTION, self::COMMENT_TYPE_ANSWER ]
+				)
+			)
+		);
+
+		return $prepared_args;
+	}
+
+	/**
+	 * The comments REST routes of a single comment do not know the turns: who moderates
+	 * comments could read, change, and delete them there without the capability above.
+	 *
+	 * @param mixed            $response Response to send, if any.
+	 * @param array            $handler  Route handler.
+	 * @param \WP_REST_Request $request  Request.
+	 * @return mixed
+	 */
+	public static function deny_rest_access_to_turns( $response, $handler, $request ) {
+		if ( is_wp_error( $response ) || ! $request instanceof \WP_REST_Request ) {
+			return $response;
+		}
+
+		if ( ! preg_match( '#^/wp/v2/comments/(\d+)#', (string) $request->get_route(), $matches ) || ! self::is_turn( (int) $matches[1] ) ) {
+			return $response;
+		}
+
+		return new \WP_Error( 'rest_comment_invalid_id', __( 'Invalid comment ID.', 'elasticpress-labs' ), [ 'status' => 404 ] );
 	}
 
 	/**
@@ -286,7 +391,7 @@ class Storage {
 	 * @param \WP_Comment_Query $query Comment query.
 	 * @return void
 	 */
-	public function exclude_chat_comments( \WP_Comment_Query $query ) {
+	public static function exclude_chat_comments( \WP_Comment_Query $query ) {
 		$type    = $query->query_vars['type'] ?? '';
 		$type_in = $query->query_vars['type__in'] ?? [];
 
@@ -348,7 +453,8 @@ class Storage {
 		 */
 		$args = apply_filters( 'ep_chat_create_conversation_args', $args, $title );
 
-		return wp_insert_post( $args, true );
+		// The WordPress write functions unslash what they get, so a backslash would be lost.
+		return wp_insert_post( wp_slash( $args ), true );
 	}
 
 	/**
@@ -607,7 +713,7 @@ class Storage {
 			[
 				'post_id' => (int) $comment->comment_post_ID,
 				'type'    => self::COMMENT_TYPE_QUESTION,
-				'status'  => 'approve',
+				'status'  => self::TURN_STATUS,
 				'fields'  => 'ids',
 				'orderby' => 'comment_ID',
 				'order'   => 'DESC',
@@ -659,7 +765,7 @@ class Storage {
 				[
 					'parent'     => $question_id,
 					'type'       => self::COMMENT_TYPE_ANSWER,
-					'status'     => 'approve',
+					'status'     => self::TURN_STATUS,
 					'fields'     => 'ids',
 					'meta_key'   => self::META_ERROR_CODE, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
 					'meta_value' => self::ERROR_TIMEOUT, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
@@ -756,7 +862,7 @@ class Storage {
 			[
 				'post_id'    => $ep_chat_id,
 				'type'       => self::COMMENT_TYPE_QUESTION,
-				'status'     => 'approve',
+				'status'     => self::TURN_STATUS,
 				'fields'     => 'ids',
 				'meta_query' => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 					[
@@ -842,7 +948,7 @@ class Storage {
 				[
 					'post_id'       => $ep_chat_id,
 					'type__in'      => [ self::COMMENT_TYPE_QUESTION, self::COMMENT_TYPE_ANSWER ],
-					'status'        => 'approve',
+					'status'        => self::TURN_STATUS,
 					'orderby'       => 'comment_ID',
 					'order'         => 'DESC',
 					'number'        => $page,
@@ -976,7 +1082,7 @@ class Storage {
 		}
 
 		if ( ! empty( $payload ) ) {
-			update_comment_meta( $comment_id, self::META_PAYLOAD, $payload );
+			update_comment_meta( $comment_id, self::META_PAYLOAD, wp_slash( $payload ) );
 		}
 
 		return $comment_id;
@@ -1045,7 +1151,7 @@ class Storage {
 		}
 
 		update_comment_meta( $question_id, self::META_BOT_ID, $bot_id );
-		update_comment_meta( $question_id, self::META_MESSAGES, $messages );
+		update_comment_meta( $question_id, self::META_MESSAGES, wp_slash( $messages ) );
 
 		return true;
 	}
@@ -1071,7 +1177,7 @@ class Storage {
 			[
 				'parent'  => $question_id,
 				'type'    => self::COMMENT_TYPE_ANSWER,
-				'status'  => 'approve',
+				'status'  => self::TURN_STATUS,
 				'number'  => 1,
 				'orderby' => 'comment_ID',
 				'order'   => 'DESC',
@@ -1099,7 +1205,7 @@ class Storage {
 			[
 				'post_id'  => $conversation_id,
 				'type__in' => [ self::COMMENT_TYPE_QUESTION, self::COMMENT_TYPE_ANSWER ],
-				'status'   => 'approve',
+				'status'   => self::TURN_STATUS,
 				// IDs keep insert order when turns share a timestamp.
 				'orderby'  => 'comment_ID',
 				'order'    => 'ASC',
@@ -1155,6 +1261,38 @@ class Storage {
 	}
 
 	/**
+	 * Get the user a turn is stored under.
+	 *
+	 * A question belongs to the user sending it. An answer belongs to the user who asked its
+	 * question: it can be stored in a background job, where the current user is whoever
+	 * triggered the queue, or nobody.
+	 *
+	 * @param int    $conversation_id Conversation post ID.
+	 * @param string $type            Comment type.
+	 * @param int    $parent_id       Parent comment ID.
+	 * @return \WP_User
+	 */
+	protected function get_turn_author( int $conversation_id, string $type, int $parent_id ): \WP_User {
+		if ( self::COMMENT_TYPE_ANSWER !== $type || ! $parent_id ) {
+			return wp_get_current_user();
+		}
+
+		$question = get_comment( $parent_id );
+
+		if (
+			! $question
+			|| self::COMMENT_TYPE_QUESTION !== $question->comment_type
+			|| (int) $question->comment_post_ID !== $conversation_id
+		) {
+			return wp_get_current_user();
+		}
+
+		$asker = get_userdata( (int) $question->user_id );
+
+		return $asker ? $asker : new \WP_User( 0 );
+	}
+
+	/**
 	 * Insert a turn comment.
 	 *
 	 * @param int    $conversation_id Conversation post ID.
@@ -1182,18 +1320,20 @@ class Storage {
 			);
 		}
 
-		$user = wp_get_current_user();
+		$user = $this->get_turn_author( $conversation_id, $type, $parent_id );
 
+		// wp_insert_comment() unslashes what it gets, so a backslash would be lost.
 		$comment_id = wp_insert_comment(
 			[
 				'comment_post_ID'      => $conversation_id,
-				'comment_content'      => $content,
+				'comment_content'      => wp_slash( $content ),
 				'comment_type'         => $type,
 				'comment_parent'       => $parent_id,
-				'comment_approved'     => 1,
+				'comment_approved'     => self::TURN_STATUS,
 				'user_id'              => $user->ID,
-				'comment_author'       => $user->display_name ? $user->display_name : __( 'Chat', 'elasticpress-labs' ),
-				'comment_author_email' => $user->user_email,
+				'comment_author'       => wp_slash( $user->display_name ? $user->display_name : __( 'Chat', 'elasticpress-labs' ) ),
+				// The user ID says who asked. The address would be one more copy of it to protect.
+				'comment_author_email' => '',
 				'comment_author_url'   => '',
 				'comment_author_IP'    => '',
 				'comment_agent'        => '',

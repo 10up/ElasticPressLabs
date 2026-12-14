@@ -115,18 +115,9 @@ class TestChatAdmission extends \WP_UnitTestCase {
 		$admission = new Admission();
 		$user_id   = self::factory()->user->create();
 		$other_id  = self::factory()->user->create();
-		$post_id   = self::factory()->post->create();
-		$ask       = function ( int $user, int $minutes_ago ) use ( $post_id ) {
-			wp_insert_comment(
-				[
-					'comment_post_ID'  => $post_id,
-					'comment_type'     => Storage::COMMENT_TYPE_QUESTION,
-					'comment_content'  => 'A question',
-					'comment_approved' => 1,
-					'user_id'          => $user,
-					'comment_date_gmt' => gmdate( 'Y-m-d H:i:s', time() - $minutes_ago * MINUTE_IN_SECONDS ),
-				]
-			);
+		$key       = $admission->get_meta_key( Admission::KIND_QUESTION );
+		$ago       = static function ( int $minutes ) {
+			return time() - $minutes * MINUTE_IN_SECONDS;
 		};
 
 		$this->assertSame( 30, $admission->get_max_per_hour( $user_id ) );
@@ -138,14 +129,12 @@ class TestChatAdmission extends \WP_UnitTestCase {
 			}
 		);
 
-		$ask( $user_id, 90 );
-		$ask( $user_id, 50 );
-		$ask( $user_id, 20 );
-		$ask( $other_id, 5 );
+		update_user_meta( $user_id, $key, [ $ago( 90 ), $ago( 50 ), $ago( 20 ) ] );
+		update_user_meta( $other_id, $key, [ $ago( 5 ), $ago( 4 ), $ago( 3 ) ] );
 
 		$this->assertTrue( $admission->check_cap( $user_id ) );
 
-		$ask( $user_id, 1 );
+		$admission->record_question( $user_id );
 
 		$refused = $admission->check_cap( $user_id );
 
@@ -156,9 +145,137 @@ class TestChatAdmission extends \WP_UnitTestCase {
 		$this->assertEqualsWithDelta( 10 * MINUTE_IN_SECONDS, $refused->get_error_data()['retry_after'], 5 );
 		$this->assertStringContainsString( 'Try again in 10 minutes.', $refused->get_error_message() );
 
+		// Recording dropped the question from more than an hour ago.
+		$this->assertCount( 3, get_user_meta( $user_id, $key, true ) );
+
 		add_filter( 'ep_chat_max_questions_per_hour', '__return_zero', 20 );
 
 		$this->assertTrue( $admission->check_cap( $user_id ), '0 means no limit.' );
+	}
+
+	/**
+	 * The hourly count does not come from the conversations: the stored questions of a user,
+	 * whatever happens to them, do not change it.
+	 *
+	 * @group chat
+	 */
+	public function test_hourly_cap_ignores_stored_questions() {
+		$admission = new Admission();
+		$storage   = new Storage();
+		$user_id   = self::factory()->user->create();
+
+		$storage->register_post_type();
+		wp_set_current_user( $user_id );
+
+		add_filter(
+			'ep_chat_max_questions_per_hour',
+			static function () {
+				return 2;
+			}
+		);
+
+		foreach ( [ 'First question', 'Second question' ] as $question ) {
+			$accepted = $storage->accept_question( $question );
+
+			$storage->set_status( (int) $accepted['question_id'], Storage::STATUS_DONE );
+			$admission->record_question( $user_id );
+
+			$ids[] = $accepted;
+		}
+
+		$this->assertWPError( $admission->check_cap( $user_id ) );
+
+		wp_trash_post( $ids[0]['ep_chat_id'] );
+		wp_delete_post( $ids[1]['ep_chat_id'], true );
+
+		$this->assertWPError( $admission->check_cap( $user_id ), 'Trashed and deleted conversations still count.' );
+	}
+
+	/**
+	 * The record of a user is a protected meta key, one per site, and never longer than the limit.
+	 *
+	 * @group chat
+	 */
+	public function test_hourly_record() {
+		$admission = new Admission();
+		$user_id   = self::factory()->user->create();
+		$key       = $admission->get_meta_key( Admission::KIND_QUESTION );
+
+		$this->assertTrue( is_protected_meta( $key, 'user' ) );
+		$this->assertStringEndsWith( '_' . get_current_blog_id(), $key );
+		$this->assertNotSame( $key, $admission->get_meta_key( Admission::KIND_SEARCH ) );
+
+		add_filter(
+			'ep_chat_max_questions_per_hour',
+			static function () {
+				return 2;
+			}
+		);
+
+		$admission->record_question( $user_id );
+		$admission->record_question( $user_id );
+		$admission->record_question( $user_id );
+
+		$this->assertCount( 2, get_user_meta( $user_id, $key, true ) );
+
+		// Nothing is recorded without a limit, or without a user.
+		add_filter( 'ep_chat_max_questions_per_hour', '__return_zero', 20 );
+		delete_user_meta( $user_id, $key );
+
+		$admission->record_question( $user_id );
+		$admission->record_question( 0 );
+
+		$this->assertSame( '', get_user_meta( $user_id, $key, true ) );
+	}
+
+	/**
+	 * Searches have their own hourly limit: 10 for each question per hour, filterable, counted
+	 * apart from the questions.
+	 *
+	 * @group chat
+	 */
+	public function test_hourly_search_cap() {
+		$admission = new Admission();
+		$user_id   = self::factory()->user->create();
+		$other_id  = self::factory()->user->create();
+
+		$this->assertSame( 300, $admission->get_max_searches_per_hour( $user_id ) );
+
+		$questions = static function () {
+			return 2;
+		};
+		add_filter( 'ep_chat_max_questions_per_hour', $questions );
+
+		$this->assertSame( 20, $admission->get_max_searches_per_hour( $user_id ) );
+
+		$searches = static function ( $max ) {
+			return 20 === $max ? 2 : $max;
+		};
+		add_filter( 'ep_chat_max_searches_per_hour', $searches );
+
+		update_user_meta( $user_id, $admission->get_meta_key( Admission::KIND_SEARCH ), [ time() - 70 * MINUTE_IN_SECONDS, time() - 45 * MINUTE_IN_SECONDS ] );
+
+		$this->assertTrue( $admission->admit_search( $user_id ) );
+
+		$refused = $admission->admit_search( $user_id );
+
+		$this->assertWPError( $refused );
+		$this->assertSame( Admission::ERROR_RATE_LIMITED, $refused->get_error_code() );
+		$this->assertSame( 429, $refused->get_error_data()['status'] );
+		$this->assertEqualsWithDelta( 15 * MINUTE_IN_SECONDS, $refused->get_error_data()['retry_after'], 5 );
+		$this->assertStringContainsString( 'You have searched 2 times in the last hour', $refused->get_error_message() );
+
+		// A refused search is not recorded, other users are not affected, and questions are counted apart.
+		$this->assertCount( 2, get_user_meta( $user_id, $admission->get_meta_key( Admission::KIND_SEARCH ), true ) );
+		$this->assertTrue( $admission->admit_search( $other_id ) );
+		$this->assertTrue( $admission->check_cap( $user_id ) );
+
+		// No limit for questions means no limit for searches.
+		remove_filter( 'ep_chat_max_searches_per_hour', $searches );
+		add_filter( 'ep_chat_max_questions_per_hour', '__return_zero', 20 );
+
+		$this->assertSame( 0, $admission->get_max_searches_per_hour( $user_id ) );
+		$this->assertTrue( $admission->admit_search( $user_id ) );
 	}
 
 	/**

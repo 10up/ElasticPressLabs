@@ -161,6 +161,101 @@ test.describe('Chat Feature', { tag: '@chat' }, () => {
 		);
 	});
 
+	test('Ask screen shows an answer its Markdown parser cannot read as plain text', async ({
+		loggedInPage,
+	}) => {
+		await maybeEnableFeature('vector_embeddings');
+		await maybeEnableFeature('chat');
+		await deleteAllChatBots();
+		await ensureChatBot('Sync', 'sync');
+		await goToAdminPage(loggedInPage, 'admin.php?page=ep-ai-chat');
+
+		const pageErrors: Error[] = [];
+		loggedInPage.on('pageerror', (error) => pageErrors.push(error));
+
+		await mockChatRest(loggedInPage, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+
+			// Quotes nested so deep that the Markdown parser runs out of stack.
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					content: `${'>'.repeat(20000)} The end of a deep quote.`,
+					ep_chat_id: 371220,
+					question_id: 8821,
+					answer_id: 8822,
+					hits: [],
+					provenance: [],
+					status: 'done',
+				}),
+			});
+		});
+
+		await loggedInPage.getByRole('textbox', { name: 'Question' }).fill('What is ElasticPress?');
+		await loggedInPage.getByRole('button', { name: 'Ask', exact: true }).click();
+
+		await expect(
+			loggedInPage.locator('.ep-ai-chat-message--assistant .ep-ai-chat-markdown--plain'),
+		).toContainText('The end of a deep quote.');
+		await expect(loggedInPage.getByRole('textbox', { name: 'Question' })).toBeVisible();
+		expect(pageErrors).toEqual([]);
+	});
+
+	test('Ask screen marks links in an answer that go to other sites', async ({ loggedInPage }) => {
+		await maybeEnableFeature('vector_embeddings');
+		await maybeEnableFeature('chat');
+		await deleteAllChatBots();
+		await ensureChatBot('Sync', 'sync');
+		await goToAdminPage(loggedInPage, 'admin.php?page=ep-ai-chat');
+
+		const siteUrl = new URL(loggedInPage.url()).origin;
+
+		await mockChatRest(loggedInPage, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					content: `Read [our guide](${siteUrl}/sample-page/) or [the other guide](https://Other.Example.com/guide).`,
+					ep_chat_id: 371221,
+					question_id: 8823,
+					answer_id: 8824,
+					hits: [],
+					provenance: [],
+					status: 'done',
+				}),
+			});
+		});
+
+		await loggedInPage.getByRole('textbox', { name: 'Question' }).fill('Where is the guide?');
+		await loggedInPage.getByRole('button', { name: 'Ask', exact: true }).click();
+
+		const answer = loggedInPage.locator('.ep-ai-chat-message--assistant .ep-ai-chat-markdown');
+		const internal = answer.getByRole('link', { name: 'our guide', exact: true });
+		const external = answer.getByRole('link', {
+			name: 'the other guide (external site: other.example.com)',
+			exact: true,
+		});
+
+		await expect(internal).toHaveAttribute('href', `${siteUrl}/sample-page/`);
+		await expect(internal).not.toHaveClass(/ep-ai-chat-markdown__external-link/);
+		await expect(internal).not.toHaveAttribute('title');
+
+		await expect(external).toHaveAttribute('href', 'https://Other.Example.com/guide');
+		await expect(external).toHaveClass(/ep-ai-chat-markdown__external-link/);
+		await expect(external).toHaveAttribute('title', 'other.example.com');
+		await expect(external.locator('.ep-ai-chat-markdown__external-icon')).toHaveText('↗');
+		await expect(answer.locator('.ep-ai-chat-markdown__external-link')).toHaveCount(1);
+	});
+
 	test('Ask screen shows WordPress admin notices below its title', async ({ loggedInPage }) => {
 		await maybeEnableFeature('vector_embeddings');
 		await maybeEnableFeature('chat');
@@ -383,6 +478,150 @@ test.describe('Chat Feature', { tag: '@chat' }, () => {
 			loggedInPage.getByText('ElasticPress is a WordPress search plugin.'),
 		).toBeVisible();
 		await expect(loggedInPage.getByText('Searching sources…')).toHaveCount(0);
+	});
+
+	test('Ask screen keeps polling through server errors, and says when the connection is lost', async ({
+		loggedInPage,
+	}) => {
+		await maybeEnableFeature('vector_embeddings');
+		await maybeEnableFeature('chat');
+		await deleteAllChatBots();
+		await ensureChatBot('Async', 'wp_async');
+		await goToAdminPage(loggedInPage, 'admin.php?page=ep-ai-chat');
+
+		await loggedInPage.evaluate(() => {
+			if (window.epChat) {
+				window.epChat.pollIntervalMs = 50;
+				window.epChat.pollRetryMs = 1000;
+			}
+		});
+
+		let questionId = 9910;
+		let gets = 0;
+		let recovers = true;
+
+		await mockChatRest(loggedInPage, async (route) => {
+			const method = route.request().method();
+
+			if (method === 'POST') {
+				questionId += 1;
+				gets = 0;
+				await route.fulfill({
+					status: 202,
+					contentType: 'application/json',
+					body: JSON.stringify({
+						ep_chat_id: 371210,
+						question_id: questionId,
+						status: 'queued',
+						mode: 'async',
+						runner: 'wp_async',
+					}),
+				});
+				return;
+			}
+
+			if (method !== 'GET') {
+				await route.continue();
+				return;
+			}
+
+			gets += 1;
+
+			// A proxy error page, then (if it recovers) the answer.
+			if (!recovers || gets <= 2) {
+				await route.fulfill({
+					status: 502,
+					contentType: 'text/html',
+					body: '<html><body>Bad gateway</body></html>',
+				});
+				return;
+			}
+
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					ep_chat_id: 371210,
+					title: 'What is ElasticPress?',
+					turns: [
+						{
+							id: questionId,
+							role: 'user',
+							content: 'What is ElasticPress?',
+							status: 'done',
+							payload: [],
+						},
+						{
+							id: questionId + 100,
+							role: 'assistant',
+							content: 'ElasticPress is a WordPress search plugin.',
+							status: 'done',
+							payload: { hits: [] },
+						},
+					],
+				}),
+			});
+		});
+
+		await loggedInPage.getByRole('textbox', { name: 'Question' }).fill('What is ElasticPress?');
+		await loggedInPage.getByRole('button', { name: 'Ask', exact: true }).click();
+
+		await expect(
+			loggedInPage.getByText('ElasticPress is a WordPress search plugin.'),
+		).toBeVisible();
+		expect(gets).toBe(3);
+		await expect(loggedInPage.locator('.ep-ai-chat-message--error')).toHaveCount(0);
+
+		// A server that stays down: polling stops after `pollRetryMs` and says why.
+		recovers = false;
+
+		await loggedInPage.getByRole('textbox', { name: 'Question' }).fill('And what is it for?');
+		await loggedInPage.getByRole('button', { name: 'Ask', exact: true }).click();
+
+		await expect(
+			loggedInPage.getByText(
+				'Lost the connection. The answer may still arrive: reopen the conversation later.',
+			),
+		).toBeVisible();
+		expect(gets).toBeGreaterThan(1);
+	});
+
+	test('Ask screen shows its own message when the request times out', async ({
+		loggedInPage,
+	}) => {
+		await maybeEnableFeature('vector_embeddings');
+		await maybeEnableFeature('chat');
+		await deleteAllChatBots();
+		await ensureChatBot('Sync', 'sync');
+
+		// The 55-second request timer runs on a fake clock.
+		await loggedInPage.clock.install();
+		await goToAdminPage(loggedInPage, 'admin.php?page=ep-ai-chat');
+
+		let posted = false;
+
+		await mockChatRest(loggedInPage, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+
+			// The reply never comes.
+			posted = true;
+		});
+
+		await loggedInPage.getByRole('textbox', { name: 'Question' }).fill('What is ElasticPress?');
+		await loggedInPage.getByRole('button', { name: 'Ask', exact: true }).click();
+		await expect.poll(() => posted).toBe(true);
+
+		await loggedInPage.clock.fastForward(56000);
+
+		await expect(
+			loggedInPage.getByText(
+				'The request timed out. The answer may still appear in History; try again later.',
+			),
+		).toBeVisible();
+		await expect(loggedInPage.getByText(/aborted/i)).toHaveCount(0);
 	});
 
 	test('Ask screen restores a stored thread from the chat query arg', async ({
@@ -1331,7 +1570,7 @@ test.describe('Chat Feature', { tag: '@chat' }, () => {
 
 		const output = await wpCliEval(`
 			$ids = get_posts( array( 'post_type' => 'ep_chat', 'post_status' => 'any', 'posts_per_page' => -1, 'fields' => 'ids' ) );
-			echo 'conversations=' . count( $ids ) . ';questions=' . get_comments( array( 'post_id' => (int) ( $ids[0] ?? 0 ), 'type' => 'ep_chat_question', 'count' => true ) ) . ';id=' . (int) ( $ids[0] ?? 0 );
+			echo 'conversations=' . count( $ids ) . ';questions=' . get_comments( array( 'post_id' => (int) ( $ids[0] ?? 0 ), 'type' => 'ep_chat_question', 'status' => 'ep-chat', 'count' => true ) ) . ';id=' . (int) ( $ids[0] ?? 0 );
 		`);
 
 		expect(String(output)).toContain('conversations=1;questions=2');

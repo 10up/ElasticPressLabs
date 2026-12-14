@@ -179,7 +179,7 @@ class Reaper {
 			[
 				'post_id'    => $ep_chat_id,
 				'type'       => Storage::COMMENT_TYPE_QUESTION,
-				'status'     => 'approve',
+				'status'     => Storage::TURN_STATUS,
 				'fields'     => 'ids',
 				'meta_query' => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 					[
@@ -215,7 +215,7 @@ class Reaper {
 			$question_ids = get_comments(
 				[
 					'type'          => Storage::COMMENT_TYPE_QUESTION,
-					'status'        => 'approve',
+					'status'        => Storage::TURN_STATUS,
 					'fields'        => 'ids',
 					'number'        => $size,
 					'orderby'       => 'comment_ID',

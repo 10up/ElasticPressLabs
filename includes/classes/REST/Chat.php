@@ -15,6 +15,7 @@ use ElasticPressLabs\Feature\Chat\Jobs\Admission;
 use ElasticPressLabs\Feature\Chat\Jobs\Dispatcher;
 use ElasticPressLabs\Feature\Chat\Jobs\Job_Handle;
 use ElasticPressLabs\Feature\Chat\Jobs\Reaper;
+use ElasticPressLabs\Feature\Chat\Pipeline;
 use ElasticPressLabs\Feature\Chat\Storage;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -25,6 +26,13 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Conversational Chat REST routes.
  */
 class Chat {
+	/**
+	 * Most characters a question can have.
+	 *
+	 * @var int
+	 */
+	public const MAX_QUESTION_LENGTH = 2000;
+
 	/**
 	 * Register routes.
 	 *
@@ -58,6 +66,8 @@ class Chat {
 							'description'       => __( 'The user question.', 'elasticpress-labs' ),
 							'type'              => 'string',
 							'required'          => true,
+							'maxLength'         => self::MAX_QUESTION_LENGTH,
+							'validate_callback' => 'rest_validate_request_arg',
 							'sanitize_callback' => 'sanitize_textarea_field',
 						],
 						'ep_chat_id' => [
@@ -213,10 +223,14 @@ class Chat {
 			return $payload;
 		}
 
-		unset( $payload['models'], $payload['intent'], $payload['instructions'] );
+		unset( $payload['models'], $payload['intent'], $payload['instructions'], $payload[ Pipeline::PROVIDER_ERROR ] );
 
 		if ( is_array( $payload['search'] ?? null ) ) {
 			unset( $payload['search']['generated_query'], $payload['search']['fallback_error'] );
+		}
+
+		if ( is_array( $payload['clarify'] ?? null ) ) {
+			unset( $payload['clarify']['model'] );
 		}
 
 		return $payload;
@@ -284,6 +298,8 @@ class Chat {
 				$accepted = $storage->accept_question( $question, $ep_chat_id, $client_key );
 
 				if ( ! is_wp_error( $accepted ) ) {
+					$admission->record_question( $user_id );
+
 					// The bot is stored here, inside the lock, so an identical question that arrives next can match it.
 					$storage->set_job_context( (int) $accepted['question_id'], $bot_id, [] );
 				}
@@ -323,7 +339,7 @@ class Chat {
 		);
 
 		if ( is_wp_error( $handle ) ) {
-			return $handle;
+			return self::present_error( $handle );
 		}
 
 		if ( ! $handle instanceof Job_Handle ) {
@@ -337,6 +353,9 @@ class Chat {
 		if ( $handle->is_complete() ) {
 			$reply = $handle->to_rest();
 
+			// The bot is for the pipeline: its settings (instructions, models) are not for who asks.
+			unset( $reply['bot'] );
+
 			if ( is_array( $reply['meta'] ?? null ) ) {
 				$reply['meta'] = self::without_technical_details( $reply['meta'] );
 			}
@@ -345,6 +364,30 @@ class Chat {
 		}
 
 		return new \WP_REST_Response( $handle->to_rest(), 202 );
+	}
+
+	/**
+	 * An error for who asked: the AI provider's own message, in the data of the error, is only
+	 * for who can manage chat bots. The message is the general one for everyone, as in the
+	 * stored answer.
+	 *
+	 * @param \WP_Error $error Error of the pipeline.
+	 * @return \WP_Error
+	 */
+	public static function present_error( \WP_Error $error ): \WP_Error {
+		$data = $error->get_error_data();
+
+		if ( ! is_array( $data ) || ! array_key_exists( Pipeline::PROVIDER_ERROR, $data ) ) {
+			return $error;
+		}
+
+		if ( Capabilities::current_user_can( Capabilities::MANAGE_BOTS ) ) {
+			return $error;
+		}
+
+		unset( $data[ Pipeline::PROVIDER_ERROR ] );
+
+		return new \WP_Error( $error->get_error_code(), $error->get_error_message(), $data );
 	}
 
 	/**

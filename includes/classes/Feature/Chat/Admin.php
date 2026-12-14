@@ -285,8 +285,36 @@ class Admin {
 				'searchAlgorithms' => Settings::get_choice_labels( 'search_fallback' ) + Settings::get_choice_labels( 'search_algorithm' ),
 				'technicalDetails' => Capabilities::current_user_can( Capabilities::MANAGE_BOTS ),
 				'aiMethods'        => Settings::get_ai_search_methods(),
+				'siteHosts'        => $this->get_site_hosts(),
 			]
 		);
+	}
+
+	/**
+	 * Hosts of this site. A link in an answer to any other host is marked as external.
+	 *
+	 * @return string[]
+	 */
+	protected function get_site_hosts(): array {
+		$hosts = array_map(
+			static function ( $url ) {
+				return strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
+			},
+			[ home_url(), site_url(), admin_url() ]
+		);
+
+		/**
+		 * Filter the hosts Chat treats as this site. A link in an answer to any other host is
+		 * marked as external.
+		 *
+		 * @since 2.6.0
+		 * @hook ep_chat_site_hosts
+		 * @param {string[]} $hosts Host names, in lowercase.
+		 * @return {string[]} New host names.
+		 */
+		$hosts = (array) apply_filters( 'ep_chat_site_hosts', array_values( array_unique( array_filter( $hosts ) ) ) );
+
+		return array_values( array_map( 'strval', $hosts ) );
 	}
 
 	/**
