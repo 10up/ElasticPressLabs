@@ -26,6 +26,14 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class Pipeline {
 	/**
+	 * Key of the AI provider's own error message, in the data of an error and in the payload of
+	 * the answer stored for it. Only who can manage chat bots gets it.
+	 *
+	 * @var string
+	 */
+	public const PROVIDER_ERROR = 'provider_error';
+
+	/**
 	 * No model has answered or checked yet.
 	 *
 	 * @var array{answer: string, verifier: string}
@@ -315,11 +323,20 @@ class Pipeline {
 		);
 
 		if ( is_wp_error( $result ) ) {
-			return new \WP_Error(
-				$result->get_error_code(),
-				$result->get_error_message(),
-				[ 'status' => 502 ]
-			);
+			/*
+			 * The message of the AI client is the provider's own (it can have the address of
+			 * the request, or what the provider says about the account), so who asked gets a
+			 * general one. The original is kept apart, for who can manage chat bots.
+			 */
+			$message  = __( 'The assistant could not generate a reply.', 'elasticpress-labs' );
+			$original = trim( (string) $result->get_error_message() );
+			$data     = [ 'status' => 502 ];
+
+			if ( '' !== $original && $original !== $message ) {
+				$data[ self::PROVIDER_ERROR ] = $original;
+			}
+
+			return new \WP_Error( $result->get_error_code(), esc_html( $message ), $data );
 		}
 
 		$context['content']     = $result;
