@@ -81,7 +81,7 @@ class TestExternalContent extends \WP_UnitTestCase {
 
 		$expected_schema = [
 			'default' => '',
-			'help'    => '<p>Add one field per line. Visit the <a href="http://example.org/wp-admin/admin.php?page=elasticpress-weighting">Search Fields & Weighting Dashboard</a> if you want to make their <code>ep_external_content_*</code> version searchable.</p>',
+			'help'    => '<p>Add one field per line. Visit the <a href="http://example.org/wp-admin/admin.php?page=elasticpress-weighting">Search Fields & Weighting Dashboard</a> if you want to make their <code>ep_external_content_*</code> version searchable.</p><p>ElasticPress reads whatever path or URL is stored in these fields, including files and addresses only this server can reach. Anyone who can edit a post can change its custom fields, so only list fields that untrusted users cannot edit, such as fields whose name starts with an underscore (<code>_</code>).</p>',
 			'key'     => 'meta_fields',
 			'label'   => 'Meta fields with external URLs',
 			'type'    => 'textarea',
