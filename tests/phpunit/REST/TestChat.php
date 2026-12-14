@@ -1282,6 +1282,7 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 				[
 					'post_id' => $first['ep_chat_id'],
 					'type'    => Storage::COMMENT_TYPE_QUESTION,
+					'status'  => Storage::TURN_STATUS,
 					'count'   => true,
 				]
 			)
@@ -1343,6 +1344,7 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 				[
 					'post_id' => $first['ep_chat_id'],
 					'type'    => Storage::COMMENT_TYPE_QUESTION,
+					'status'  => Storage::TURN_STATUS,
 					'count'   => true,
 				]
 			)

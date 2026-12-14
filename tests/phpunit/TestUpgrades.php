@@ -494,6 +494,74 @@ class TestUpgrades extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Turns stored by development versions (approved comments, with the email of who asked)
+	 * get the status of the turns, also the ones of conversations in the trash.
+	 *
+	 * @group upgrades
+	 * @group chat
+	 */
+	public function test_chat_turns_status_routine() {
+		$storage = new \ElasticPressLabs\Feature\Chat\Storage();
+		$storage->register_post_type();
+
+		$insert = function ( int $post_id, string $type ) {
+			return (int) wp_insert_comment(
+				[
+					'comment_post_ID'      => $post_id,
+					'comment_content'      => 'A turn',
+					'comment_type'         => $type,
+					'comment_approved'     => 1,
+					'comment_author_email' => 'someone@example.org',
+				]
+			);
+		};
+
+		$open     = (int) $storage->create_conversation( 'Open' );
+		$trashed  = (int) $storage->create_conversation( 'Trashed' );
+		$question = $insert( $open, \ElasticPressLabs\Feature\Chat\Storage::COMMENT_TYPE_QUESTION );
+		$answer   = $insert( $open, \ElasticPressLabs\Feature\Chat\Storage::COMMENT_TYPE_ANSWER );
+		$old      = $insert( $trashed, \ElasticPressLabs\Feature\Chat\Storage::COMMENT_TYPE_QUESTION );
+		$comment  = self::factory()->comment->create(
+			[
+				'comment_post_ID'      => self::factory()->post->create(),
+				'comment_author_email' => 'reader@example.org',
+			]
+		);
+
+		wp_trash_post( $trashed );
+
+		$upgrades = new Upgrades();
+		$status   = \ElasticPressLabs\Feature\Chat\Storage::TURN_STATUS;
+
+		$dry_run = $upgrades->upgrade_chat_turns_status( true );
+
+		$this->assertSame( Upgrades::PENDING, $dry_run['status'] );
+		$this->assertSame( '1', get_comment( $question )->comment_approved );
+
+		$this->assertSame( Upgrades::APPLIED, $upgrades->upgrade_chat_turns_status( false )['status'] );
+
+		foreach ( [ $question, $answer ] as $id ) {
+			$this->assertSame( $status, get_comment( $id )->comment_approved );
+			$this->assertSame( '', get_comment( $id )->comment_author_email );
+		}
+
+		$this->assertCount( 2, $storage->get_turns( $open ) );
+
+		// The conversation in the trash: its turn stays trashed, and is restored as a turn.
+		$this->assertSame( 'post-trashed', get_comment( $old )->comment_approved );
+		$this->assertSame( '', get_comment( $old )->comment_author_email );
+
+		wp_untrash_post( $trashed );
+
+		$this->assertSame( $status, get_comment( $old )->comment_approved );
+
+		// Other comments are not touched, and there is nothing left to do.
+		$this->assertSame( '1', get_comment( $comment )->comment_approved );
+		$this->assertSame( 'reader@example.org', get_comment( $comment )->comment_author_email );
+		$this->assertSame( Upgrades::SKIPPED, $upgrades->upgrade_chat_turns_status( false )['status'] );
+	}
+
+	/**
 	 * Current Labs version.
 	 *
 	 * @return string

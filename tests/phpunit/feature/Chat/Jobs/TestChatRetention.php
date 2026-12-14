@@ -105,10 +105,10 @@ class TestChatRetention extends \WP_UnitTestCase {
 
 		$comment_ids = get_comments(
 			[
-				'post_id' => $old,
-				'type'    => '',
-				'fields'  => 'ids',
-				'status'  => 'any',
+				'post_id'  => $old,
+				'type__in' => [ Storage::COMMENT_TYPE_QUESTION, Storage::COMMENT_TYPE_ANSWER ],
+				'fields'   => 'ids',
+				'status'   => 'any',
 			]
 		);
 
@@ -131,6 +131,7 @@ class TestChatRetention extends \WP_UnitTestCase {
 				[
 					'post_id' => $recent,
 					'type'    => Storage::COMMENT_TYPE_QUESTION,
+					'status'  => Storage::TURN_STATUS,
 				]
 			)
 		);
@@ -336,6 +337,7 @@ class TestChatRetention extends \WP_UnitTestCase {
 			[
 				'post_id' => $ep_chat_id,
 				'type'    => Storage::COMMENT_TYPE_QUESTION,
+				'status'  => Storage::TURN_STATUS,
 				'fields'  => 'ids',
 			]
 		);
