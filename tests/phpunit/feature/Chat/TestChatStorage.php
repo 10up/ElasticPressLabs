@@ -427,4 +427,113 @@ class TestChatStorage extends \WP_UnitTestCase {
 
 		$wp_rest_server = null;
 	}
+
+	/**
+	 * Test an answer is stored under the user who asked, whoever runs the job.
+	 *
+	 * @group chat
+	 */
+	public function test_answer_is_stored_under_the_asker() {
+		$john      = self::factory()->user->create_and_get(
+			[
+				'role'         => 'editor',
+				'display_name' => 'John',
+			]
+		);
+		$jane      = self::factory()->user->create_and_get(
+			[
+				'role'         => 'editor',
+				'display_name' => 'Jane',
+			]
+		);
+		$bystander = self::factory()->user->create( [ 'role' => 'subscriber' ] );
+
+		wp_set_current_user( $john->ID );
+		$conversation_id = $this->storage->create_conversation();
+		$john_question   = $this->storage->add_question( $conversation_id, 'What is climate change?' );
+
+		wp_set_current_user( $jane->ID );
+		$jane_question = $this->storage->add_question( $conversation_id, 'And what causes it?' );
+
+		// Action Scheduler: the queue runs in the request of another user.
+		wp_set_current_user( $bystander );
+		$john_answer = get_comment( $this->storage->add_answer( $conversation_id, 'A long-term shift.', [], $john_question ) );
+
+		// WP-Cron: no user at all.
+		wp_set_current_user( 0 );
+		$jane_answer = get_comment( $this->storage->add_answer( $conversation_id, 'Mostly fossil fuels.', [], $jane_question ) );
+
+		$this->assertSame( $john->ID, (int) get_comment( $john_question )->user_id );
+		$this->assertSame( $jane->ID, (int) get_comment( $jane_question )->user_id );
+
+		$this->assertSame( $john->ID, (int) $john_answer->user_id );
+		$this->assertSame( 'John', $john_answer->comment_author );
+		$this->assertSame( $jane->ID, (int) $jane_answer->user_id );
+		$this->assertSame( 'Jane', $jane_answer->comment_author );
+	}
+
+	/**
+	 * Test an answer to a question of a deleted user is stored under no user.
+	 *
+	 * @group chat
+	 */
+	public function test_answer_to_deleted_asker_is_stored_under_no_user() {
+		$asker     = self::factory()->user->create( [ 'role' => 'editor' ] );
+		$bystander = self::factory()->user->create( [ 'role' => 'subscriber' ] );
+
+		wp_set_current_user( $asker );
+		$conversation_id = $this->storage->create_conversation();
+		$question_id     = $this->storage->add_question( $conversation_id, 'What is climate change?' );
+
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->delete( $wpdb->users, [ 'ID' => $asker ] );
+		clean_user_cache( $asker );
+
+		wp_set_current_user( $bystander );
+		$answer = get_comment( $this->storage->add_answer( $conversation_id, 'A long-term shift.', [], $question_id ) );
+
+		$this->assertSame( 0, (int) $answer->user_id );
+		$this->assertSame( 'Chat', $answer->comment_author );
+	}
+
+	/**
+	 * Backslashes in what is stored (the conversation title, the turns, their author, the answer
+	 * payload, and the job messages) are kept: Markdown escapes, paths, and code read back as written.
+	 *
+	 * @group chat
+	 */
+	public function test_backslashes_are_kept() {
+		$text = 'Is 2 \* 3 in C:\Users\me or "\\server"? Use \n';
+
+		// wp_insert_user() unslashes too.
+		$user_id = self::factory()->user->create(
+			[
+				'role'         => 'editor',
+				'display_name' => wp_slash( 'Back\slash' ),
+			]
+		);
+
+		$this->assertSame( 'Back\slash', get_userdata( $user_id )->display_name );
+		wp_set_current_user( $user_id );
+
+		$conversation_id = $this->storage->create_conversation( $text );
+		$question_id     = $this->storage->add_question( $conversation_id, $text );
+		$answer_id       = $this->storage->add_answer( $conversation_id, $text, [ 'hits' => [ [ 'title' => $text ] ] ], $question_id );
+		$messages        = [
+			[
+				'role'    => 'user',
+				'content' => $text,
+			],
+		];
+
+		$this->storage->set_job_context( $question_id, 0, $messages );
+
+		$this->assertSame( $text, get_post( $conversation_id )->post_title );
+		$this->assertSame( $text, get_comment( $question_id )->comment_content );
+		$this->assertSame( 'Back\slash', get_comment( $question_id )->comment_author );
+		$this->assertSame( $text, get_comment( $answer_id )->comment_content );
+		$this->assertSame( [ 'hits' => [ [ 'title' => $text ] ] ], get_comment_meta( $answer_id, Storage::META_PAYLOAD, true ) );
+		$this->assertSame( $messages, get_comment_meta( $question_id, Storage::META_MESSAGES, true ) );
+	}
 }
