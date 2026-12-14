@@ -126,6 +126,92 @@ class TestConnectionTest extends BaseTestCase {
 	}
 
 	/**
+	 * The capability the test needs follows where the settings are: the network capability
+	 * when ElasticPress is network activated, the site capability otherwise.
+	 *
+	 * @group connection-test
+	 */
+	public function test_admin_capability() {
+		$is_network = defined( 'EP_IS_NETWORK' ) && EP_IS_NETWORK;
+
+		$this->assertSame( Utils\get_capability(), \ElasticPressLabs\Utils\get_admin_capability( '', false ) );
+		$this->assertSame( Utils\get_network_capability(), \ElasticPressLabs\Utils\get_admin_capability( '', true ) );
+		$this->assertNotSame( Utils\get_capability(), Utils\get_network_capability() );
+		$this->assertSame(
+			$is_network ? Utils\get_network_capability() : Utils\get_capability(),
+			\ElasticPressLabs\Utils\get_admin_capability()
+		);
+
+		$contexts = [];
+		$record   = function ( $capability, $context ) use ( &$contexts ) {
+			$contexts[] = $context;
+			return $capability;
+		};
+		add_filter( 'ep_capability', $record, 10, 2 );
+		add_filter( 'ep_network_capability', $record, 10, 2 );
+
+		\ElasticPressLabs\Utils\get_admin_capability( 'site-context', false );
+		\ElasticPressLabs\Utils\get_admin_capability( 'network-context', true );
+
+		remove_filter( 'ep_capability', $record );
+		remove_filter( 'ep_network_capability', $record );
+
+		$this->assertSame( [ 'site-context', 'network-context' ], $contexts );
+	}
+
+	/**
+	 * The route asks for that capability.
+	 *
+	 * @group connection-test
+	 */
+	public function test_permission_uses_the_admin_capability() {
+		$controller = new \ElasticPressLabs\REST\ConnectionTest();
+		$needed     = \ElasticPressLabs\Utils\get_admin_capability();
+
+		$this->assertSame( current_user_can( $needed ), $controller->check_permission() );
+
+		$deny = function ( $allcaps ) use ( $needed ) {
+			unset( $allcaps[ $needed ] );
+			return $allcaps;
+		};
+		add_filter( 'user_has_cap', $deny );
+
+		$refused = $controller->check_permission();
+
+		remove_filter( 'user_has_cap', $deny );
+
+		$this->assertFalse( $refused );
+	}
+
+	/**
+	 * With ElasticPress network activated, the settings and their API keys belong to the network:
+	 * a site administrator cannot run a test, who has the network capability can.
+	 *
+	 * Runs in its own process, because it defines EP_IS_NETWORK.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 * @group connection-test
+	 */
+	public function test_network_activated_needs_the_network_capability() {
+		$this->assertFalse( defined( 'EP_IS_NETWORK' ) );
+
+		// Before: the site administrator can run a test.
+		$this->assertTrue( current_user_can( Utils\get_capability() ) );
+		$this->assertSame( 400, $this->test( 'search', [] )->get_status() );
+
+		define( 'EP_IS_NETWORK', true );
+
+		$this->assertSame( 403, $this->test( 'search', [] )->get_status() );
+
+		$network_admin = $this->factory->user->create( [ 'role' => 'administrator' ] );
+		get_userdata( $network_admin )->add_cap( Utils\get_network_capability() );
+		wp_set_current_user( $network_admin );
+
+		$this->assertSame( 400, $this->test( 'search', [] )->get_status() );
+	}
+
+	/**
 	 * The re-ranker test sends the form's unsaved connection fields, and nothing else of the form.
 	 *
 	 * @group connection-test
