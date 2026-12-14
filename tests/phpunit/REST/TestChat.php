@@ -216,7 +216,7 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 		$response = $this->controller->create_reply( $request );
 
 		$this->assertSame( 'Reply to: What is ElasticPress?', $response['content'] );
-		$this->assertSame( $bot, $response['bot'] );
+		$this->assertArrayNotHasKey( 'bot', $response );
 		$this->assertCount( 1, $response['hits'] );
 		$this->assertSame( $post_id, $response['hits'][0]['id'] );
 		$this->assertSame( Storage::POST_TYPE, get_post_type( $response['ep_chat_id'] ) );
@@ -526,13 +526,18 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 		add_filter(
 			'ep_chat_message_meta',
 			static function ( $payload ) {
-				$payload['intent'] = [ 'kind' => 'question' ];
-				$payload['search'] = [
+				$payload['intent']  = [ 'kind' => 'question' ];
+				$payload['search']  = [
 					'algorithm'           => '3.5',
 					'requested_algorithm' => 'ai_query',
 					'fallback'            => 'es_error',
 					'fallback_error'      => 'ep_chat_retrieve_failed',
 					'generated_query'     => [ 'query' => [ 'match_all' => [] ] ],
+				];
+				$payload['clarify'] = [
+					'prompt'  => 'Which one?',
+					'options' => [ 'A', 'B' ],
+					'model'   => 'provider/clarifier-model',
 				];
 
 				return $payload;
@@ -558,11 +563,25 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 		$this->assertArrayNotHasKey( 'models', $reply['meta'] );
 		$this->assertArrayNotHasKey( 'intent', $reply['meta'] );
 		$this->assertArrayNotHasKey( 'instructions', $reply['meta'] );
+		$this->assertSame(
+			[
+				'prompt'  => 'Which one?',
+				'options' => [ 'A', 'B' ],
+			],
+			$reply['meta']['clarify']
+		);
+
+		// The bot and its settings are not in the reply either.
+		$this->assertArrayNotHasKey( 'bot', $reply );
+		$this->assertStringNotContainsString( 'answer_instructions', wp_json_encode( $reply ) );
 
 		$get = new \WP_REST_Request( 'GET', '/elasticpress-labs/v1/chat/' . $reply['ep_chat_id'] );
 		$get->set_param( 'ep_chat_id', $reply['ep_chat_id'] );
 
-		$this->assertSame( $plain, $this->controller->get_item( $get )['turns'][1]['payload']['search'] );
+		$stored = $this->controller->get_item( $get )['turns'][1]['payload'];
+
+		$this->assertSame( $plain, $stored['search'] );
+		$this->assertArrayNotHasKey( 'model', $stored['clarify'] );
 
 		// A bot manager reading the same conversation gets everything.
 		$admin = $this->authenticate_chat_user();
@@ -580,6 +599,7 @@ class TestChat extends \ElasticPressLabsTest\BaseTestCase {
 		$this->assertArrayHasKey( 'generated_query', $payload['search'] );
 		$this->assertArrayHasKey( 'models', $payload );
 		$this->assertSame( [ 'kind' => 'question' ], $payload['intent'] );
+		$this->assertSame( 'provider/clarifier-model', $payload['clarify']['model'] );
 	}
 
 	/**
