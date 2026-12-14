@@ -2115,4 +2115,147 @@ class TestUser extends BaseTestCase {
 
 		$this->assertEmpty( $indexable->get( $user_id ) );
 	}
+
+	/**
+	 * Test a search with the `ID` column is answered by Elasticsearch
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_user_query_search_with_id_column() {
+		list( $user_1, $user_2 ) = $this->createAndIndexUsers();
+
+		// A number: the user with that ID, next to whatever the text columns match (the logins have numbers).
+		$user_query = new \WP_User_Query(
+			[
+				'search'         => (string) $user_2,
+				'search_columns' => [ 'ID', 'user_login', 'user_nicename', 'display_name' ],
+				'fields'         => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertContains( $user_2, array_map( 'intval', $user_query->results ) );
+
+		// A number no text column has: only the user with that ID.
+		$user_query = new \WP_User_Query(
+			[
+				'search'         => (string) $user_2,
+				'search_columns' => [ 'ID', 'user_url' ],
+				'fields'         => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( [ $user_2 ], array_map( 'intval', $user_query->results ) );
+
+		// A word: the text columns still match.
+		$user_query = new \WP_User_Query(
+			[
+				'search'         => 'contributor',
+				'search_columns' => [ 'ID', 'user_login' ],
+				'fields'         => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( [ $user_2 ], array_map( 'intval', $user_query->results ) );
+
+		// Only the ID column.
+		$user_query = new \WP_User_Query(
+			[
+				'search'         => (string) $user_1,
+				'search_columns' => [ 'ID' ],
+				'fields'         => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( [ $user_1 ], array_map( 'intval', $user_query->results ) );
+
+		$user_query = new \WP_User_Query(
+			[
+				'search'         => 'contributor',
+				'search_columns' => [ 'ID' ],
+				'fields'         => 'ID',
+			]
+		);
+
+		$this->assertTrue( $user_query->query_vars['elasticsearch_success'] );
+		$this->assertSame( [], $user_query->results );
+	}
+
+	/**
+	 * Test the `deleted` field of the document comes from the user's `deleted` field
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_prepare_document_deleted_field() {
+		$user_id = self::factory()->user->create();
+		$user    = get_user_by( 'id', $user_id );
+
+		$user->data->spam    = '0';
+		$user->data->deleted = '1';
+		wp_cache_set( $user_id, $user->data, 'users' );
+
+		$document = ElasticPress\Indexables::factory()->get( 'user' )->prepare_document( $user_id );
+
+		$this->assertEquals( 0, $document['spam'] );
+		$this->assertEquals( 1, $document['deleted'] );
+	}
+
+	/**
+	 * Test the REST users search of a visitor only finds users with published posts
+	 *
+	 * The route searches in the `ID` column for visitors, and asks for `has_published_posts`.
+	 * Elasticsearch does not support that argument, so the database has to answer.
+	 *
+	 * @since 2.6.0
+	 * @group user
+	 */
+	public function test_rest_users_search_as_visitor_only_finds_authors() {
+		$this->createAndIndexUsers();
+
+		$subscriber_id = $this->ep_factory->user->create(
+			[
+				'user_login'   => 'restquiet-subscriber',
+				'display_name' => 'restquiet',
+				'role'         => 'subscriber',
+			]
+		);
+		$author_id     = $this->ep_factory->user->create(
+			[
+				'user_login'   => 'restquiet-author',
+				'display_name' => 'restquiet',
+				'role'         => 'author',
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_author' => $author_id,
+				'post_status' => 'publish',
+			]
+		);
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		wp_set_current_user( 0 );
+
+		foreach ( [ 'restquiet', (string) $subscriber_id ] as $search ) {
+			$request = new \WP_REST_Request( 'GET', '/wp/v2/users' );
+			$request->set_param( 'search', $search );
+
+			$response = rest_get_server()->dispatch( $request );
+			$ids      = wp_list_pluck( $response->get_data(), 'id' );
+
+			$this->assertSame( 200, $response->get_status() );
+			$this->assertNotContains( $subscriber_id, $ids, "Search: $search" );
+		}
+
+		$request = new \WP_REST_Request( 'GET', '/wp/v2/users' );
+		$request->set_param( 'search', 'restquiet' );
+
+		$this->assertSame( [ $author_id ], wp_list_pluck( rest_get_server()->dispatch( $request )->get_data(), 'id' ) );
+	}
 }
