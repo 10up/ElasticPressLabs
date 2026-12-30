@@ -482,6 +482,58 @@ class TestUser extends BaseTestCase {
 	}
 
 	/**
+	 * Test user query login, login__in, and login__not_in with an underscore login.
+	 *
+	 * @group user
+	 */
+	public function testUserQueryLoginWithUnderscore() {
+		$this->createAndIndexUsers();
+
+		$this->ep_factory->user->create(
+			[
+				'user_login' => 'jane_doe',
+				'role'       => 'subscriber',
+				'user_email' => 'jane_doe@example.com',
+			]
+		);
+
+		ElasticPress\Elasticsearch::factory()->refresh_indices();
+
+		$login_query = new \WP_User_Query(
+			[
+				'ep_integrate' => true,
+				'login'        => 'jane_doe',
+			]
+		);
+
+		$this->assertTrue( $login_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( 1, $login_query->total_users );
+		$this->assertEquals( 'jane_doe', $login_query->results[0]->user_login );
+
+		$login_in_query = new \WP_User_Query(
+			[
+				'ep_integrate' => true,
+				'login__in'    => [ 'jane_doe' ],
+			]
+		);
+
+		$this->assertTrue( $login_in_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( 1, $login_in_query->total_users );
+		$this->assertEquals( 'jane_doe', $login_in_query->results[0]->user_login );
+
+		$login_not_in_query = new \WP_User_Query(
+			[
+				'ep_integrate'  => true,
+				'login__not_in' => [ 'jane_doe' ],
+			]
+		);
+
+		$this->assertTrue( $login_not_in_query->query_vars['elasticsearch_success'] );
+		$this->assertEquals( 5, $login_not_in_query->total_users );
+		$this->assertNotContains( 'jane_doe', wp_list_pluck( $login_not_in_query->results, 'user_login' ) );
+	}
+
+	/**
 	 * Test user query nicename parameter
 	 *
 	 * @group user
