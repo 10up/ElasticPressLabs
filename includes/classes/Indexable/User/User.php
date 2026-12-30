@@ -331,7 +331,7 @@ class User extends Indexable {
 		if ( ! empty( $query_vars['login'] ) ) {
 			$filter['bool']['must'][] = array(
 				'terms' => array(
-					'user_login' => [
+					'user_login.raw' => [
 						$query_vars['login'],
 					],
 				),
@@ -346,7 +346,7 @@ class User extends Indexable {
 		if ( ! empty( $query_vars['login__in'] ) ) {
 			$filter['bool']['must'][] = array(
 				'terms' => array(
-					'user_login' => (array) $query_vars['login__in'],
+					'user_login.raw' => (array) $query_vars['login__in'],
 				),
 			);
 
@@ -362,7 +362,7 @@ class User extends Indexable {
 					'must_not' => [
 						[
 							'terms' => [
-								'user_login' => (array) $query_vars['login__not_in'],
+								'user_login.raw' => (array) $query_vars['login__not_in'],
 							],
 						],
 					],
