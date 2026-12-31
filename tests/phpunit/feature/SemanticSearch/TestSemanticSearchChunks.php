@@ -382,6 +382,102 @@ class TestSemanticSearchChunks extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The kNN Cosine algorithm scores posts from 0 to 1 by their best chunk, as the kNN algorithm
+	 * does, so the minimum score is sent as it is.
+	 *
+	 * @group vector-embeddings
+	 */
+	public function test_knn_cosine_uses_the_knn_score_scale() {
+		add_filter(
+			'ep_semantic_search_min_score',
+			function () {
+				return 0.6;
+			}
+		);
+
+		$query  = ( new KnnCosine() )->get_es_query( $this->get_formatted_args(), [ 'ep_vectors' => [ 1.0, 0.0, 0.0 ] ], $this->get_search_query() );
+		$nested = $query['query']['bool']['must'][0]['nested'];
+
+		$this->assertSame( 0.6, $query['min_score'] );
+		$this->assertSame( 'max', $nested['score_mode'] );
+		$this->assertSame(
+			'(cosineSimilarity(params.query_vector, "chunks.vector") + 1.0) / 2',
+			$nested['query']['script_score']['script']['source']
+		);
+	}
+
+	/**
+	 * With the default minimum score, a kNN Cosine search leaves out weak matches, and keeps a long
+	 * post with only one strong chunk.
+	 *
+	 * @group vector-embeddings
+	 */
+	public function test_knn_cosine_search_respects_the_minimum_score() {
+		// Cosine similarity of each chunk to the search vector.
+		$strong = $this->index_post_with_similarities( [ 0.95 ] );
+		$long   = $this->index_post_with_similarities( [ 0.9, 0.0, 0.0 ] );
+		$medium = $this->index_post_with_similarities( [ 0.5 ] );
+		$this->index_post_with_similarities( [ 0.1 ] );
+		$this->index_post_with_similarities( [ -0.2 ] );
+
+		Elasticsearch::factory()->refresh_indices();
+
+		add_filter(
+			'ep_search_algorithm_version',
+			function () {
+				return 'knn_cosine';
+			}
+		);
+
+		$query = new \WP_Query(
+			[
+				's'            => 'cash',
+				'ep_integrate' => true,
+				'ep_vectors'   => [ 1.0, 0.0, 0.0 ],
+				'post_type'    => 'post',
+				'fields'       => 'ids',
+			]
+		);
+
+		$this->assertTrue( $query->elasticsearch_success );
+		$this->assertSame( [ $strong, $long, $medium ], $query->posts );
+	}
+
+	/**
+	 * Index a post with one chunk per cosine similarity to the vector [ 1, 0, 0 ].
+	 *
+	 * @param float[] $similarities Cosine similarities.
+	 * @return int Post ID.
+	 */
+	protected function index_post_with_similarities( array $similarities ): int {
+		$post_id = self::factory()->post->create();
+
+		Indexables::factory()->get( 'post' )->index( $post_id, true );
+
+		$chunks = array_map(
+			function ( $similarity ) {
+				return [
+					'text'   => 'Cash',
+					'type'   => 'content',
+					'vector' => [ $similarity, sqrt( 1 - $similarity ** 2 ), 0.0 ],
+				];
+			},
+			$similarities
+		);
+
+		$response = Elasticsearch::factory()->remote_request(
+			$this->get_index() . "/_update/{$post_id}",
+			[
+				'method' => 'POST',
+				'body'   => wp_json_encode( [ 'doc' => [ 'chunks' => $chunks ] ] ),
+			]
+		);
+		$this->assertSame( 200, wp_remote_retrieve_response_code( $response ) );
+
+		return $post_id;
+	}
+
+	/**
 	 * Without matching chunks (keyword search, older index), Chat keeps the post excerpt;
 	 * taxonomy chunks are not passage text by default (see TestChatPassages).
 	 *

@@ -76,6 +76,8 @@ class KnnCosine extends SearchAlgorithm {
 						[
 							'nested' => [
 								'path'       => 'chunks',
+								// Score posts by their best chunk, as the kNN algorithm does.
+								'score_mode' => 'max',
 								'inner_hits' => $this->get_chunks_inner_hits(),
 								'query'      => [
 									'script_score' => [
@@ -83,7 +85,8 @@ class KnnCosine extends SearchAlgorithm {
 											'match_all' => (object) [],
 										],
 										'script' => [
-											'source' => 'cosineSimilarity(params.query_vector, "chunks.vector") + 1.0',
+											// Same 0 to 1 scale as the kNN algorithm, so the minimum score means the same in both.
+											'source' => '(cosineSimilarity(params.query_vector, "chunks.vector") + 1.0) / 2',
 											'params' => [
 												'query_vector' => $query_embedding,
 											],
